@@ -1,6 +1,7 @@
 """Python application dispatcher for QuizzHub; TCP networking lives in C."""
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import sys
 from contextlib import contextmanager
@@ -8,7 +9,7 @@ from contextlib import contextmanager
 from .auth import AuthMixin
 from .common import ApiError, fail
 
-TYPES = {"PING", "REGISTER"}
+TYPES = {"PING", "REGISTER", "LOGIN", "LOGOUT"}
 
 
 class Application(AuthMixin):
@@ -31,8 +32,20 @@ class Application(AuthMixin):
             self.db.execute("ROLLBACK")
             raise
 
+    def user(self, token: object) -> dict:
+        if not isinstance(token, str) or not token:
+            fail("UNAUTHORIZED", "Session token is required")
+        row = self.one(
+            "SELECT u.id,u.username,u.role,u.display_name,u.created_at "
+            "FROM sessions s JOIN users u ON u.id=s.user_id "
+            "WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>datetime('now')",
+            (hashlib.sha256(token.encode()).hexdigest(),),
+        )
+        if row is None:
+            fail("UNAUTHORIZED", "Session is invalid or expired")
+        return dict(row)
+
     def handle_request(self, request: dict, peer_ip: str) -> dict:
-        del peer_ip
         request_id = request.get("request_id") if isinstance(request, dict) else None
         if not isinstance(request_id, str) or not request_id or len(request_id.encode()) >= 128:
             request_id = None
@@ -53,8 +66,11 @@ class Application(AuthMixin):
                 data = {"message": "pong"}
             elif kind == "REGISTER":
                 data = self.register(payload)
+            elif kind == "LOGIN":
+                data = self.login(payload, peer_ip)
             else:
-                fail("NOT_FOUND", "Unsupported request type")
+                user = self.user(request.get("token"))
+                data = getattr(self, kind.lower())(user, payload, request.get("token"))
             return {"type": "OK", "request_id": request_id, "data": data}
         except ApiError as error:
             return {
