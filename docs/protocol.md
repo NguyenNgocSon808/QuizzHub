@@ -3,8 +3,18 @@
 ## Lớp truyền tải (Transport)
 
 - Server mặc định lắng nghe trên `0.0.0.0:5050`.
-- TCP là dòng byte (byte stream), không có ranh giới gói tin sẵn. Mỗi bản tin là **một JSON object UTF-8 kết thúc bằng đúng một ký tự xuống dòng `\n` (NDJSON)**.
+- TCP là dòng byte (byte stream), không bảo toàn ranh giới bản tin (`recv()` có thể trả về một phần của bản tin hoặc nhiều bản tin dính liền).
+- Mỗi bản tin là **một JSON object UTF-8 kết thúc bằng đúng một ký tự xuống dòng `\n` (NDJSON)**, không dùng header nhị phân trên TCP.
 - Giới hạn kích thước request tối đa: **64 KiB**. Giới hạn response tối đa: **8 MiB**.
+
+### Quy tắc xử lý byte stream ở cả Server và Client
+
+1. Mỗi kết nối TCP sở hữu một bộ đệm nhận riêng (`per-connection buffer`), không dùng buffer toàn cục.
+2. Đọc dữ liệu theo khối (`chunk`) vào bộ đệm, quét ký tự phân tách `\n`, xử lý từng dòng hoàn chỉnh theo đúng thứ tự nhận và giữ lại phần byte dư sau `\n` cho lần đọc kế tiếp.
+3. Một bản tin JSON bị phân mảnh qua nhiều lần `recv()` phải được ghép lại đủ trước khi phân tích.
+4. Nhiều bản tin NDJSON đến gộp trong cùng một lần `recv()` (dính gói) phải được tách và phản hồi đầy đủ theo thứ tự.
+5. Nếu một dòng request vượt quá **64 KiB**, server bỏ qua phần thừa cho đến hết `\n`, trả lỗi chuẩn `BAD_REQUEST` (`request_id: null`), đặt lại trạng thái bộ đệm và tiếp tục phục vụ các bản tin hợp lệ tiếp theo trên cùng kết nối cũng như các client khác.
+6. Chiều gửi luôn lặp qua `send()` (`send_all`) cho đến khi truyền đủ toàn bộ byte (xử lý partial send và `EINTR`).
 
 ## Giao tiếp IPC nội bộ (C Gateway ↔ Python Worker)
 

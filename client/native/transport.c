@@ -1,4 +1,4 @@
-/* Minimal C TCP client transport for QuizzHub (loaded via ctypes). */
+/* Persistent TCP/NDJSON client transport for QuizzHub (loaded via ctypes). */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <stdio.h>
@@ -32,6 +32,8 @@ typedef int net_socket;
 
 typedef struct {
     net_socket socket_fd;
+    unsigned char *received;
+    size_t used;
 } qh_client;
 
 EXPORT void *qh_open(const char *host, int port, int timeout_ms) {
@@ -88,6 +90,15 @@ EXPORT void *qh_open(const char *host, int port, int timeout_ms) {
 #endif
         return NULL;
     }
+    client->received = (unsigned char *)malloc(MAX_RESPONSE + 1U);
+    if (!client->received) {
+        CLOSE_SOCKET(fd);
+        free(client);
+#ifdef _WIN32
+        WSACleanup();
+#endif
+        return NULL;
+    }
     client->socket_fd = fd;
     return client;
 }
@@ -96,7 +107,6 @@ EXPORT int qh_exchange(void *handle, const unsigned char *request, size_t reques
                        unsigned char *output, size_t capacity, size_t *output_size) {
     qh_client *client = (qh_client *)handle;
     size_t sent = 0;
-    size_t used = 0;
 
     if (!client || !request || !output || !output_size ||
         request_size == 0 || request_size > MAX_REQUEST || request[request_size - 1] != '\n') {
@@ -113,20 +123,29 @@ EXPORT int qh_exchange(void *handle, const unsigned char *request, size_t reques
     }
 
     for (;;) {
-        if (used >= capacity) return -4;
-        int n = recv(client->socket_fd, (char *)output + used, (int)(capacity - used), 0);
+        unsigned char *newline = (unsigned char *)memchr(client->received, '\n', client->used);
+        if (newline) {
+            size_t count = (size_t)(newline - client->received);
+            if (count >= MAX_RESPONSE) return -3;
+            if (count > capacity) {
+                *output_size = count;
+                return -4;
+            }
+            memcpy(output, client->received, count);
+            *output_size = count;
+            memmove(client->received, newline + 1, client->used - count - 1U);
+            client->used -= count + 1U;
+            return 0;
+        }
+        if (client->used >= MAX_RESPONSE) return -3;
+        size_t remaining = MAX_RESPONSE - client->used;
+        int chunk = (int)(remaining > 65536U ? 65536U : remaining);
+        int n = recv(client->socket_fd, (char *)client->received + client->used, chunk, 0);
 #ifndef _WIN32
         if (n < 0 && errno == EINTR) continue;
 #endif
         if (n <= 0) return -2;
-        used += (size_t)n;
-        unsigned char *newline = (unsigned char *)memchr(output, '\n', used);
-        if (newline) {
-            size_t count = (size_t)(newline - output);
-            if (count >= MAX_RESPONSE) return -3;
-            *output_size = count;
-            return 0;
-        }
+        client->used += (size_t)n;
     }
 }
 
@@ -134,6 +153,7 @@ EXPORT void qh_close(void *handle) {
     qh_client *client = (qh_client *)handle;
     if (!client) return;
     CLOSE_SOCKET(client->socket_fd);
+    free(client->received);
     free(client);
 #ifdef _WIN32
     WSACleanup();
