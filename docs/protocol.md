@@ -80,3 +80,25 @@ Response:
 ```json
 {"type":"OK","request_id":"ping-001","data":{"message":"pong"}}
 ```
+
+### `REGISTER`
+
+Đăng ký tài khoản mới và lưu mật khẩu dạng băm PBKDF2-HMAC-SHA256 kèm salt ngẫu nhiên vào bảng `users`. Không yêu cầu `token`.
+
+- `username`: chuỗi 3–32 ký tự (`[A-Za-z0-9_.-]`), duy nhất (`UNIQUE`).
+- `password`: chuỗi độ dài 8–128 byte UTF-8.
+- `role`: `"STUDENT"` (mặc định), `"HOST"` hoặc `"ADMIN"`.
+
+Request:
+
+```json
+{"type":"REGISTER","request_id":"reg-001","payload":{"username":"student_01","password":"StrongPassword123","role":"STUDENT"}}
+```
+
+Response (`OK`):
+
+```json
+{"type":"OK","request_id":"reg-001","data":{"user":{"id":1,"username":"student_01","role":"STUDENT"}}}
+```
+
+Lỗi thường gặp: `BAD_REQUEST` (dữ liệu không hợp lệ), `CONFLICT` (trùng `username`). Không bao giờ trả về `password_hash`.

@@ -5,12 +5,13 @@ import sqlite3
 import sys
 from contextlib import contextmanager
 
+from .auth import AuthMixin
 from .common import ApiError, fail
 
-TYPES = {"PING"}
+TYPES = {"PING", "REGISTER"}
 
 
-class Application:
+class Application(AuthMixin):
     def __init__(self, db: sqlite3.Connection):
         self.db = db
 
@@ -50,6 +51,8 @@ class Application:
                 fail("BAD_REQUEST", "payload must be a JSON object")
             if kind == "PING":
                 data = {"message": "pong"}
+            elif kind == "REGISTER":
+                data = self.register(payload)
             else:
                 fail("NOT_FOUND", "Unsupported request type")
             return {"type": "OK", "request_id": request_id, "data": data}
