@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import socket
@@ -157,6 +158,110 @@ class AuthCoreTests(unittest.TestCase):
         )
         self.assertEqual(bad_role["type"], "ERROR")
         self.assertEqual(bad_role["error"]["code"], "BAD_REQUEST")  # type: ignore[index]
+
+    def test_03_login_pbkdf2_token_hash_and_wrong_password(self) -> None:
+        reg = self.send_request(
+            "REGISTER",
+            {"username": "student_login", "password": "SecretPass999"},
+            request_id="reg-login-user",
+        )
+        self.assertEqual(reg["type"], "OK")
+
+        missing = self.send_request("LOGIN", {"username": "student_login"}, request_id="login-missing")
+        self.assertEqual(missing["type"], "ERROR")
+        self.assertEqual(missing["error"]["code"], "BAD_REQUEST")  # type: ignore[index]
+
+        wrong = self.send_request(
+            "LOGIN",
+            {"username": "student_login", "password": "WrongPassword999"},
+            request_id="login-wrong",
+        )
+        self.assertEqual(wrong["type"], "ERROR")
+        self.assertEqual(wrong["error"]["code"], "UNAUTHORIZED")  # type: ignore[index]
+
+        ok = self.send_request(
+            "LOGIN",
+            {"username": "student_login", "password": "SecretPass999"},
+            request_id="login-ok",
+        )
+        self.assertEqual(ok["type"], "OK")
+        self.assertEqual(ok["request_id"], "login-ok")
+        data = ok["data"]  # type: ignore[index]
+        token = data["token"]  # type: ignore[index]
+        self.assertIsInstance(token, str)
+        self.assertEqual(len(token), 64)
+        self.assertIn("expires_at", data)  # type: ignore[arg-type]
+        self.assertEqual(data["user"]["username"], "student_login")  # type: ignore[index]
+        self.assertEqual(data["user"]["display_name"], "student_login")  # type: ignore[index]
+        self.assertNotIn("password", json.dumps(ok).lower())
+
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+            hashed_row = db.execute(
+                "SELECT token_hash FROM sessions WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+            self.assertIsNotNone(hashed_row)
+            raw_row = db.execute(
+                "SELECT token_hash FROM sessions WHERE token_hash = ?",
+                (token,),
+            ).fetchone()
+            self.assertIsNone(raw_row)
+
+    def test_04_protected_requests_logout_and_expired_session(self) -> None:
+        reg = self.send_request(
+            "REGISTER",
+            {"username": "student_session", "password": "SessionPass999"},
+            request_id="reg-session-user",
+        )
+        self.assertEqual(reg["type"], "OK")
+
+        # Missing or invalid token rejected on protected request
+        no_tok = self.send_request("LOGOUT", {}, request_id="logout-no-tok")
+        self.assertEqual(no_tok["type"], "ERROR")
+        self.assertEqual(no_tok["error"]["code"], "UNAUTHORIZED")  # type: ignore[index]
+
+        bad_tok = self.send_request("LOGOUT", {}, request_id="logout-bad-tok", token="0" * 64)
+        self.assertEqual(bad_tok["type"], "ERROR")
+        self.assertEqual(bad_tok["error"]["code"], "UNAUTHORIZED")  # type: ignore[index]
+
+        # Valid login + logout revokes session
+        login_res = self.send_request(
+            "LOGIN",
+            {"username": "student_session", "password": "SessionPass999"},
+            request_id="login-session",
+        )
+        self.assertEqual(login_res["type"], "OK")
+        token = login_res["data"]["token"]  # type: ignore[index]
+
+        logout_res = self.send_request("LOGOUT", {}, request_id="logout-ok", token=token)
+        self.assertEqual(logout_res["type"], "OK")
+        self.assertEqual(logout_res["data"], {"logged_out": True})
+
+        # Reusing revoked token fails with UNAUTHORIZED
+        after_logout = self.send_request("LOGOUT", {}, request_id="logout-revoked", token=token)
+        self.assertEqual(after_logout["type"], "ERROR")
+        self.assertEqual(after_logout["error"]["code"], "UNAUTHORIZED")  # type: ignore[index]
+
+        # Expired session fails with UNAUTHORIZED
+        login_exp = self.send_request(
+            "LOGIN",
+            {"username": "student_session", "password": "SessionPass999"},
+            request_id="login-exp",
+        )
+        self.assertEqual(login_exp["type"], "OK")
+        exp_token = login_exp["data"]["token"]  # type: ignore[index]
+        exp_hash = hashlib.sha256(exp_token.encode("utf-8")).hexdigest()
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+            db.execute(
+                "UPDATE sessions SET expires_at = datetime('now', '-1 hour') WHERE token_hash = ?",
+                (exp_hash,),
+            )
+            db.commit()
+
+        expired_res = self.send_request("LOGOUT", {}, request_id="logout-exp", token=exp_token)
+        self.assertEqual(expired_res["type"], "ERROR")
+        self.assertEqual(expired_res["error"]["code"], "UNAUTHORIZED")  # type: ignore[index]
 
 
 if __name__ == "__main__":

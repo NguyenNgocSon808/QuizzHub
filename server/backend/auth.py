@@ -1,10 +1,12 @@
-"""Account registration and authentication handlers for QuizzHub."""
+"""Account registration, login, and session handlers for QuizzHub."""
 from __future__ import annotations
 
+import hashlib
 import re
+import secrets
 import sqlite3
 
-from .common import fail, hash_password
+from .common import fail, hash_password, verify_password
 
 
 class AuthMixin:
@@ -26,3 +28,44 @@ class AuthMixin:
         except sqlite3.IntegrityError:
             fail("CONFLICT", "Username already exists")
         return {"user": {"id": row.lastrowid, "username": username, "role": role}}
+
+    def login(self, p: dict, peer_ip: str) -> dict:
+        del peer_ip
+        username = p.get("username")
+        password = p.get("password")
+        if not isinstance(username, str) or not username or not isinstance(password, str) or not password:
+            fail("BAD_REQUEST", "username and password are required")
+        row = self.one(
+            "SELECT id,username,password_hash,role,"
+            "COALESCE(NULLIF(display_name,''),username) AS display_name "
+            "FROM users WHERE username=?",
+            (username,),
+        )
+        if not row or not verify_password(password, row["password_hash"]):
+            fail("UNAUTHORIZED", "Invalid username or password")
+        token = secrets.token_hex(32)
+        hashed = hashlib.sha256(token.encode()).hexdigest()
+        self.db.execute(
+            "INSERT INTO sessions(token_hash,user_id,expires_at) "
+            "VALUES(?,?,datetime('now','+24 hours'))",
+            (hashed, row["id"]),
+        )
+        expires = self.one("SELECT expires_at FROM sessions WHERE token_hash=?", (hashed,))[0]
+        return {
+            "token": token,
+            "expires_at": expires,
+            "user": {
+                "id": row["id"],
+                "username": username,
+                "display_name": row["display_name"],
+                "role": row["role"],
+            },
+        }
+
+    def logout(self, user: dict, p: dict, token: str) -> dict:
+        del user, p
+        self.db.execute(
+            "UPDATE sessions SET revoked_at=CURRENT_TIMESTAMP WHERE token_hash=?",
+            (hashlib.sha256(token.encode()).hexdigest(),),
+        )
+        return {"logged_out": True}

@@ -102,3 +102,39 @@ Response (`OK`):
 ```
 
 Lỗi thường gặp: `BAD_REQUEST` (dữ liệu không hợp lệ), `CONFLICT` (trùng `username`). Không bao giờ trả về `password_hash`.
+
+### `LOGIN`
+
+Xác thực tài khoản bằng PBKDF2-HMAC-SHA256, sinh session token ngẫu nhiên (64 ký tự hex), lưu bản băm **SHA-256** của token vào bảng `sessions` với thời hạn mặc định 24 giờ. Không yêu cầu `token`.
+
+Request:
+
+```json
+{"type":"LOGIN","request_id":"login-001","payload":{"username":"student_01","password":"StrongPassword123"}}
+```
+
+Response (`OK`):
+
+```json
+{"type":"OK","request_id":"login-001","data":{"token":"<64-hex-token>","expires_at":"2026-12-24 10:00:00","user":{"id":1,"username":"student_01","display_name":"student_01","role":"STUDENT"}}}
+```
+
+Lỗi thường gặp: `BAD_REQUEST` (thiếu `username`/`password`), `UNAUTHORIZED` (sai thông tin đăng nhập). Server không bao giờ lưu token dạng rõ trong cơ sở dữ liệu.
+
+### `LOGOUT`
+
+Thu hồi phiên hiện tại (`revoked_at = CURRENT_TIMESTAMP`). Yêu cầu `token` hợp lệ.
+
+Request:
+
+```json
+{"type":"LOGOUT","request_id":"logout-001","token":"<64-hex-token>","payload":{}}
+```
+
+Response (`OK`):
+
+```json
+{"type":"OK","request_id":"logout-001","data":{"logged_out":true}}
+```
+
+Mọi request được bảo vệ gửi thiếu `token`, dùng `token` sai, `token` đã bị thu hồi hoặc `token` hết hạn đều nhận lỗi `UNAUTHORIZED`.
