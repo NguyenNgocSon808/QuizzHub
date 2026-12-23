@@ -279,31 +279,40 @@ static void *serve_client(void *arg) {
     client_session *client = (client_session *)arg;
     char *line = (char *)malloc(MAX_REQUEST + 1U);
     size_t used = 0;
+    int overflow = 0;
+    char chunk[4096];
     if (!line) goto done;
 
     while (running) {
-        int n = recv(client->fd, line + used, (int)(MAX_REQUEST - used), 0);
+        int n = recv(client->fd, chunk, sizeof(chunk), 0);
 #ifndef _WIN32
         if (n < 0 && errno == EINTR) continue;
 #endif
         if (n <= 0) break;
-        used += (size_t)n;
-        char *newline = (char *)memchr(line, '\n', used);
-        if (newline) {
-            size_t msg_len = (size_t)(newline - line);
-            char *reply = NULL;
-            size_t reply_size = 0;
-            if (exchange(line, msg_len, client->ip, &reply, &reply_size) == 0) {
-                int failed = send_all(client->fd, reply, reply_size);
-                free(reply);
-                if (failed) break;
-            } else {
-                send_error(client->fd, "INTERNAL_ERROR", "Python worker unavailable");
+        for (int i = 0; i < n; ++i) {
+            if (chunk[i] == '\n') {
+                if (overflow) {
+                    send_error(client->fd, "BAD_REQUEST", "Message exceeds 64 KiB");
+                } else {
+                    char *reply = NULL;
+                    size_t reply_size = 0;
+                    if (exchange(line, used, client->ip, &reply, &reply_size) == 0) {
+                        int failed = send_all(client->fd, reply, reply_size);
+                        free(reply);
+                        if (failed) goto done;
+                    } else {
+                        send_error(client->fd, "INTERNAL_ERROR", "Python worker unavailable");
+                    }
+                }
+                used = 0;
+                overflow = 0;
+            } else if (!overflow) {
+                if (used < MAX_REQUEST - 1U) {
+                    line[used++] = chunk[i];
+                } else {
+                    overflow = 1;
+                }
             }
-            used = 0;
-        } else if (used >= MAX_REQUEST) {
-            send_error(client->fd, "BAD_REQUEST", "Message exceeds 64 KiB");
-            break;
         }
     }
 

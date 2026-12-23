@@ -167,6 +167,64 @@ class TcpServerTests(unittest.TestCase):
         finally:
             lib.qh_close(handle)
 
+    def test_ping_survives_split_tcp_receive(self) -> None:
+        connection = self.connect()
+        connection.sendall(b'{"type":"PI')
+        connection.sendall(b'NG","request_id":"split-1","payload":{}}\n')
+        self.assertEqual(
+            receive_json_line(connection),
+            {"type": "OK", "request_id": "split-1", "data": {"message": "pong"}},
+        )
+
+    def test_two_messages_in_one_send_receive_two_responses(self) -> None:
+        connection = self.connect()
+        connection.sendall(
+            b'{"type":"PING","request_id":"first","payload":{}}\n'
+            b'{"type":"PING","request_id":"second","payload":{}}\n'
+        )
+        with connection.makefile("rb") as reader:
+            first = json.loads(reader.readline().decode("utf-8"))
+            second = json.loads(reader.readline().decode("utf-8"))
+        self.assertEqual([first["request_id"], second["request_id"]], ["first", "second"])
+        self.assertTrue(all(response["type"] == "OK" for response in (first, second)))
+
+    def test_split_three_chunks_and_oversized_payload_recovery(self) -> None:
+        connection = self.connect()
+        connection.sendall(b'{"type":"PI')
+        time.sleep(0.03)
+        connection.sendall(b'NG","request_id":"three-part')
+        time.sleep(0.03)
+        connection.sendall(b's","payload":{}}\n')
+        split_res = receive_json_line(connection)
+        self.assertEqual(
+            split_res,
+            {"type": "OK", "request_id": "three-parts", "data": {"message": "pong"}},
+        )
+
+        # Oversized request (> 64 KiB) receives BAD_REQUEST and connection recovers for next line
+        oversized = b'{"type":"PING","request_id":"huge","payload":{"pad":"' + (b"x" * 70000) + b'"}}\n'
+        connection.sendall(oversized)
+        big_res = receive_json_line(connection)
+        self.assertEqual(big_res["type"], "ERROR")
+        self.assertIsNone(big_res["request_id"])
+        self.assertEqual(big_res["error"]["code"], "BAD_REQUEST")  # type: ignore[index]
+
+        # Same connection still serves subsequent valid message cleanly
+        connection.sendall(b'{"type":"PING","request_id":"same-conn-ok","payload":{}}\n')
+        same_conn_res = receive_json_line(connection)
+        self.assertEqual(
+            same_conn_res,
+            {"type": "OK", "request_id": "same-conn-ok", "data": {"message": "pong"}},
+        )
+
+        # New connection is completely unaffected
+        fresh = self.connect()
+        fresh.sendall(b'{"type":"PING","request_id":"other-conn-ok","payload":{}}\n')
+        self.assertEqual(
+            receive_json_line(fresh),
+            {"type": "OK", "request_id": "other-conn-ok", "data": {"message": "pong"}},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
