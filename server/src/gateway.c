@@ -1,0 +1,404 @@
+/* Multi-threaded TCP/NDJSON gateway for QuizzHub.
+ * Networking and IPC framing live in C; business logic and JSON live in Python.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+typedef SOCKET net_socket;
+#define BAD_SOCKET INVALID_SOCKET
+#define CLOSE_SOCKET closesocket
+static HANDLE child_process, child_input, child_output, child_job;
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+typedef int net_socket;
+#define BAD_SOCKET (-1)
+#define CLOSE_SOCKET close
+static pid_t child_pid = -1;
+static int child_input = -1, child_output = -1;
+#endif
+
+#define MAX_REQUEST (64U * 1024U)
+#define MAX_RESPONSE (8U * 1024U * 1024U)
+
+static pthread_mutex_t ipc_mutex = PTHREAD_MUTEX_INITIALIZER;
+static volatile sig_atomic_t running = 1;
+static net_socket listener = BAD_SOCKET;
+
+typedef struct {
+    net_socket fd;
+    char ip[64];
+} client_session;
+
+#ifdef _WIN32
+static int write_full(HANDLE fd, const void *buffer, size_t count) {
+    const char *cursor = (const char *)buffer;
+    while (count) {
+        DWORD done = 0;
+        DWORD chunk = (DWORD)(count > 65536U ? 65536U : count);
+        if (!WriteFile(fd, cursor, chunk, &done, NULL) || !done) return -1;
+        cursor += done;
+        count -= done;
+    }
+    return 0;
+}
+
+static int read_full(HANDLE fd, void *buffer, size_t count) {
+    char *cursor = (char *)buffer;
+    ULONGLONG deadline = GetTickCount64() + 10000U;
+    while (count) {
+        DWORD available = 0;
+        DWORD done = 0;
+        if (!PeekNamedPipe(fd, NULL, 0, NULL, &available, NULL)) return -1;
+        if (!available) {
+            if (GetTickCount64() >= deadline) return -1;
+            Sleep(5);
+            continue;
+        }
+        DWORD chunk = (DWORD)(count > available ? available : count);
+        if (!ReadFile(fd, cursor, chunk, &done, NULL) || !done) return -1;
+        cursor += done;
+        count -= done;
+    }
+    return 0;
+}
+
+static void stop_child(void) {
+    if (child_input) { CloseHandle(child_input); child_input = NULL; }
+    if (child_output) { CloseHandle(child_output); child_output = NULL; }
+    if (child_process) { TerminateProcess(child_process, 0); CloseHandle(child_process); child_process = NULL; }
+    if (child_job) { CloseHandle(child_job); child_job = NULL; }
+}
+
+static int start_child(void) {
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+    HANDLE read_stdin = NULL, write_stdout = NULL;
+    STARTUPINFOA start = {0};
+    PROCESS_INFORMATION process = {0};
+    char command[] = "python -m backend.worker";
+    char parent_pid[32];
+    snprintf(parent_pid, sizeof(parent_pid), "%lu", (unsigned long)GetCurrentProcessId());
+    SetEnvironmentVariableA("QUIZZHUB_GATEWAY_PID", parent_pid);
+    if (!CreatePipe(&read_stdin, &child_input, &sa, 0)) return -1;
+    if (!CreatePipe(&child_output, &write_stdout, &sa, 0)) { stop_child(); return -1; }
+    SetHandleInformation(child_input, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(child_output, HANDLE_FLAG_INHERIT, 0);
+    start.cb = sizeof(start);
+    start.dwFlags = STARTF_USESTDHANDLES;
+    start.hStdInput = read_stdin;
+    start.hStdOutput = write_stdout;
+    start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    if (!CreateProcessA(NULL, command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &start, &process)) {
+        CloseHandle(read_stdin);
+        CloseHandle(write_stdout);
+        stop_child();
+        return -1;
+    }
+    CloseHandle(read_stdin);
+    CloseHandle(write_stdout);
+    CloseHandle(process.hThread);
+    child_process = process.hProcess;
+    child_job = CreateJobObjectA(NULL, NULL);
+    if (child_job) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        (void)SetInformationJobObject(child_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+        (void)AssignProcessToJobObject(child_job, child_process);
+    }
+    return 0;
+}
+#else
+static int write_full(int fd, const void *buffer, size_t count) {
+    const char *cursor = (const char *)buffer;
+    while (count) {
+        struct pollfd ready = {fd, POLLOUT, 0};
+        int status = poll(&ready, 1, 10000);
+        if (status <= 0 || !(ready.revents & POLLOUT)) return -1;
+        ssize_t done = write(fd, cursor, count);
+        if (done < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (done <= 0) return -1;
+        cursor += done;
+        count -= (size_t)done;
+    }
+    return 0;
+}
+
+static int read_full(int fd, void *buffer, size_t count) {
+    char *cursor = (char *)buffer;
+    while (count) {
+        struct pollfd ready = {fd, POLLIN, 0};
+        int status = poll(&ready, 1, 10000);
+        if (status <= 0 || !(ready.revents & POLLIN)) return -1;
+        ssize_t done = read(fd, cursor, count);
+        if (done < 0 && errno == EINTR) continue;
+        if (done <= 0) return -1;
+        cursor += done;
+        count -= (size_t)done;
+    }
+    return 0;
+}
+
+static void stop_child(void) {
+    if (child_input >= 0) { close(child_input); child_input = -1; }
+    if (child_output >= 0) { close(child_output); child_output = -1; }
+    if (child_pid > 0) {
+        kill(child_pid, SIGTERM);
+        (void)waitpid(child_pid, NULL, 0);
+        child_pid = -1;
+    }
+}
+
+static int start_child(void) {
+    int to_child[2], from_child[2];
+    if (pipe(to_child)) return -1;
+    if (pipe(from_child)) {
+        close(to_child[0]);
+        close(to_child[1]);
+        return -1;
+    }
+    child_pid = fork();
+    if (child_pid < 0) {
+        close(to_child[0]); close(to_child[1]);
+        close(from_child[0]); close(from_child[1]);
+        return -1;
+    }
+    if (!child_pid) {
+        (void)dup2(to_child[0], STDIN_FILENO);
+        (void)dup2(from_child[1], STDOUT_FILENO);
+        close(to_child[0]); close(to_child[1]);
+        close(from_child[0]); close(from_child[1]);
+        execlp("python3", "python3", "-m", "backend.worker", (char *)NULL);
+        _exit(127);
+    }
+    close(to_child[0]);
+    close(from_child[1]);
+    child_input = to_child[1];
+    child_output = from_child[0];
+    int flags = fcntl(child_input, F_GETFL, 0);
+    if (flags >= 0) (void)fcntl(child_input, F_SETFL, flags | O_NONBLOCK);
+    return 0;
+}
+#endif
+
+static int send_all(net_socket fd, const char *data, size_t length) {
+    while (length) {
+        int chunk = (int)(length > 65536U ? 65536U : length);
+        int n = send(fd, data, chunk, 0);
+#ifndef _WIN32
+        if (n < 0 && errno == EINTR) continue;
+#endif
+        if (n <= 0) return -1;
+        data += n;
+        length -= (size_t)n;
+    }
+    return 0;
+}
+
+static void send_error(net_socket fd, const char *code, const char *message) {
+    char buffer[256];
+    int n = snprintf(
+        buffer,
+        sizeof(buffer),
+        "{\"type\":\"ERROR\",\"request_id\":null,\"error\":{\"code\":\"%s\",\"message\":\"%s\"}}\n",
+        code,
+        message
+    );
+    if (n > 0 && (size_t)n < sizeof(buffer)) (void)send_all(fd, buffer, (size_t)n);
+}
+
+static void put_length(unsigned char header[4], uint32_t length) {
+    header[0] = (unsigned char)(length >> 24);
+    header[1] = (unsigned char)(length >> 16);
+    header[2] = (unsigned char)(length >> 8);
+    header[3] = (unsigned char)length;
+}
+
+static uint32_t get_length(const unsigned char header[4]) {
+    return ((uint32_t)header[0] << 24)
+         | ((uint32_t)header[1] << 16)
+         | ((uint32_t)header[2] << 8)
+         | (uint32_t)header[3];
+}
+
+static int exchange(const char *request, size_t length, const char *peer_ip,
+                    char **response, size_t *response_length) {
+    static const char prefix[] = "{\"peer_ip\":\"";
+    static const char middle[] = "\",\"request\":";
+    size_t size = sizeof(prefix) - 1U + strlen(peer_ip) + sizeof(middle) - 1U + length + 2U;
+    char *body = (char *)malloc(size);
+    unsigned char header[4];
+    int ok = -1;
+    if (!body) return -1;
+
+    size_t used = 0;
+    memcpy(body + used, prefix, sizeof(prefix) - 1U); used += sizeof(prefix) - 1U;
+    memcpy(body + used, peer_ip, strlen(peer_ip)); used += strlen(peer_ip);
+    memcpy(body + used, middle, sizeof(middle) - 1U); used += sizeof(middle) - 1U;
+    memcpy(body + used, request, length); used += length;
+    body[used++] = '}';
+
+    pthread_mutex_lock(&ipc_mutex);
+    put_length(header, (uint32_t)used);
+    if (write_full(child_input, header, 4U) == 0 &&
+        write_full(child_input, body, used) == 0 &&
+        read_full(child_output, header, 4U) == 0) {
+        uint32_t count = get_length(header);
+        if (count > 0U && count <= MAX_RESPONSE) {
+            char *result = (char *)malloc((size_t)count + 1U);
+            if (result && read_full(child_output, result, count) == 0) {
+                result[count] = '\n';
+                *response = result;
+                *response_length = (size_t)count + 1U;
+                ok = 0;
+            } else {
+                free(result);
+            }
+        }
+    }
+    pthread_mutex_unlock(&ipc_mutex);
+    free(body);
+    return ok;
+}
+
+static void *serve_client(void *arg) {
+    client_session *client = (client_session *)arg;
+    char *line = (char *)malloc(MAX_REQUEST + 1U);
+    size_t used = 0;
+    if (!line) goto done;
+
+    while (running) {
+        int n = recv(client->fd, line + used, (int)(MAX_REQUEST - used), 0);
+#ifndef _WIN32
+        if (n < 0 && errno == EINTR) continue;
+#endif
+        if (n <= 0) break;
+        used += (size_t)n;
+        char *newline = (char *)memchr(line, '\n', used);
+        if (newline) {
+            size_t msg_len = (size_t)(newline - line);
+            char *reply = NULL;
+            size_t reply_size = 0;
+            if (exchange(line, msg_len, client->ip, &reply, &reply_size) == 0) {
+                int failed = send_all(client->fd, reply, reply_size);
+                free(reply);
+                if (failed) break;
+            } else {
+                send_error(client->fd, "INTERNAL_ERROR", "Python worker unavailable");
+            }
+            used = 0;
+        } else if (used >= MAX_REQUEST) {
+            send_error(client->fd, "BAD_REQUEST", "Message exceeds 64 KiB");
+            break;
+        }
+    }
+
+done:
+    free(line);
+    CLOSE_SOCKET(client->fd);
+    free(client);
+    return NULL;
+}
+
+static void shutdown_server(int signal_number) {
+    (void)signal_number;
+    running = 0;
+    if (listener != BAD_SOCKET) {
+        CLOSE_SOCKET(listener);
+        listener = BAD_SOCKET;
+    }
+}
+
+int main(int argc, char **argv) {
+    int port = 5050;
+    int option = 1;
+    struct sockaddr_in address;
+#ifdef _WIN32
+    WSADATA winsock;
+    if (WSAStartup(MAKEWORD(2, 2), &winsock)) return 1;
+#endif
+    if (argc > 2) return 1;
+    if (argc == 2) {
+        char *end = NULL;
+        long value = strtol(argv[1], &end, 10);
+        if (*end || value < 1 || value > 65535) return 1;
+        port = (int)value;
+    }
+    signal(SIGINT, shutdown_server);
+    signal(SIGTERM, shutdown_server);
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);
+#endif
+    if (start_child()) {
+        fprintf(stderr, "Cannot start Python worker\n");
+        return 1;
+    }
+    listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (listener == BAD_SOCKET) {
+        stop_child();
+        return 1;
+    }
+    (void)setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, (const char *)&option, sizeof(option));
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_ANY);
+    address.sin_port = htons((uint16_t)port);
+    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) || listen(listener, SOMAXCONN)) {
+        perror("bind/listen");
+        shutdown_server(0);
+        stop_child();
+        return 1;
+    }
+    printf("QuizzHub C gateway listening on 0.0.0.0:%d\n", port);
+    fflush(stdout);
+
+    while (running) {
+        struct sockaddr_in peer;
+#ifdef _WIN32
+        int peer_size = sizeof(peer);
+#else
+        socklen_t peer_size = sizeof(peer);
+#endif
+        net_socket fd = accept(listener, (struct sockaddr *)&peer, &peer_size);
+        if (fd == BAD_SOCKET) {
+            if (!running) break;
+            continue;
+        }
+        client_session *session = (client_session *)calloc(1, sizeof(*session));
+        if (!session) {
+            CLOSE_SOCKET(fd);
+            continue;
+        }
+        session->fd = fd;
+        if (!inet_ntop(AF_INET, &peer.sin_addr, session->ip, sizeof(session->ip))) {
+            strcpy(session->ip, "127.0.0.1");
+        }
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, serve_client, session)) {
+            CLOSE_SOCKET(fd);
+            free(session);
+            continue;
+        }
+        pthread_detach(thread);
+    }
+
+    stop_child();
+#ifdef _WIN32
+    WSACleanup();
+#endif
+    return 0;
+}
