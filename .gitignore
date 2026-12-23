@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.env
+
+# C build output and generated runtime data
+server/build/
+server/*.o
+server/*.exe
+server/data/*.db
+server/data/*.db-*
+server/logs/
+client/native/*.dll
+client/native/*.so
+
+# Local commit plan (ignored, never commit to repository)
+commit-plan/
