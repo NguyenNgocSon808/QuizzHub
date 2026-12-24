@@ -93,3 +93,17 @@ class RoomMixin:
             "status": "WAITING",
             "duration_seconds": duration,
         }
+
+    def list_rooms(self, user, p, token):
+        rooms = self.rows(
+            "SELECT r.id,r.name,r.owner_id,u.username AS owner_name,"
+            "r.status,r.duration_seconds,r.started_at,r.ended_at,"
+            "(SELECT COUNT(*) FROM room_participants "
+            "WHERE room_id=r.id) AS participant_count,"
+            "(SELECT state FROM room_participants "
+            "WHERE room_id=r.id AND user_id=?) AS participant_state "
+            "FROM exam_rooms r JOIN users u ON u.id=r.owner_id "
+            "ORDER BY r.id DESC",
+            (user["id"],),
+        )
+        return {"rooms": rooms}
