@@ -1,0 +1,167 @@
+"""Qt-facing asynchronous TCP API service running off the GUI thread."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal, Slot
+
+from .network_client import NetworkClient, NetworkClientError
+
+
+class _TcpRequestWorker(QObject):
+    """Owns the blocking C-backed NetworkClient inside a dedicated QThread."""
+
+    response_received = Signal(str, object)
+    request_failed = Signal(str, str)
+
+    def __init__(self, host: str, port: int, timeout: float) -> None:
+        super().__init__()
+        self._client = NetworkClient(host, port, timeout)
+
+    @Slot(str, int)
+    def set_endpoint(self, host: str, port: int) -> None:
+        try:
+            self._client.set_endpoint(host, port)
+        except ValueError:
+            pass
+
+    @Slot(str, str, object, object)
+    def execute(self, request_id: str, request_type: str, payload: object, token: object) -> None:
+        try:
+            response = self._client.request(
+                request_type,
+                payload if isinstance(payload, dict) else {},
+                request_id=request_id,
+                token=token if isinstance(token, str) else None,
+            )
+        except NetworkClientError as error:
+            self.request_failed.emit(request_id, str(error))
+            return
+        self.response_received.emit(request_id, response)
+
+    @Slot()
+    def close(self) -> None:
+        self._client.close()
+
+
+class TcpApiService(QObject):
+    """Non-blocking Qt service layer backed by the C TCP transport library.
+
+    Every request is queued to the dedicated worker QThread and returns a
+    request ID immediately so the PySide6 UI thread never freezes on socket I/O.
+    """
+
+    request_succeeded = Signal(str, object)
+    request_failed = Signal(str, str)
+    _submit = Signal(str, str, object, object)
+    _endpoint_changed = Signal(str, int)
+    _shutdown = Signal()
+
+    def __init__(self, host: str = "127.0.0.1", port: int = 5050, timeout: float = 3.0) -> None:
+        super().__init__()
+        self._host = host
+        self._port = port
+        self._token: str | None = None
+        self._pending_types: dict[str, str] = {}
+        self._thread = QThread(self)
+        self._worker = _TcpRequestWorker(host, port, timeout)
+        self._worker.moveToThread(self._thread)
+        self._submit.connect(self._worker.execute, Qt.QueuedConnection)
+        self._endpoint_changed.connect(self._worker.set_endpoint, Qt.QueuedConnection)
+        self._shutdown.connect(self._worker.close, Qt.QueuedConnection)
+        self._worker.response_received.connect(self._handle_response)
+        self._worker.request_failed.connect(self._handle_transport_failure)
+        self._thread.finished.connect(self._worker.deleteLater)
+        self._thread.start()
+
+    @property
+    def host(self) -> str:
+        return self._host
+
+    @property
+    def port(self) -> int:
+        return self._port
+
+    def set_endpoint(self, host: str, port: int) -> None:
+        clean_host = host.strip()
+        if not clean_host or not (1 <= port <= 65535):
+            raise ValueError("Host hoặc port không hợp lệ.")
+        self._host = clean_host
+        self._port = port
+        self._endpoint_changed.emit(clean_host, port)
+
+    @property
+    def token(self) -> str | None:
+        return self._token
+
+    @property
+    def authenticated(self) -> bool:
+        return self._token is not None
+
+    def close(self) -> None:
+        """Stop the worker thread and close its persistent TCP socket."""
+        if not self._thread.isRunning():
+            return
+        self._shutdown.emit()
+        self._thread.quit()
+        self._thread.wait(2000)
+
+    def request(
+        self,
+        request_type: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        authenticated: bool = False,
+    ) -> str:
+        request_id = str(uuid.uuid4())
+        self._pending_types[request_id] = request_type
+        if authenticated and self._token is None:
+            QTimer.singleShot(0, lambda: self._handle_transport_failure(request_id, "No active session"))
+            return request_id
+        self._submit.emit(request_id, request_type, payload or {}, self._token if authenticated else None)
+        return request_id
+
+    def ping(self) -> str:
+        return self.request("PING", {})
+
+    def register(self, username: str, password: str, role: str) -> str:
+        return self.request("REGISTER", {"username": username, "password": password, "role": role})
+
+    def login(self, username: str, password: str) -> str:
+        return self.request("LOGIN", {"username": username, "password": password})
+
+    def logout(self) -> str:
+        return self.request("LOGOUT", {}, authenticated=True)
+
+    @Slot(str, object)
+    def _handle_response(self, request_id: str, raw_response: object) -> None:
+        request_type = self._pending_types.pop(request_id, "")
+        if not isinstance(raw_response, dict):
+            self.request_failed.emit(request_id, "Server response is not a JSON object")
+            return
+        if raw_response.get("type") != "OK":
+            error = raw_response.get("error")
+            if isinstance(error, dict):
+                code = error.get("code", "ERROR")
+                message = error.get("message", "Request failed")
+                self.request_failed.emit(request_id, f"{code}: {message}")
+            else:
+                self.request_failed.emit(request_id, "Server returned an invalid error response")
+            return
+        if request_type == "LOGIN":
+            data = raw_response.get("data")
+            token = data.get("token") if isinstance(data, dict) else None
+            if not isinstance(token, str) or not token:
+                self.request_failed.emit(request_id, "Login response does not contain a session token")
+                return
+            self._token = token
+        elif request_type == "LOGOUT":
+            self._token = None
+        self.request_succeeded.emit(request_id, raw_response)
+
+    @Slot(str, str)
+    def _handle_transport_failure(self, request_id: str, message: str) -> None:
+        self._pending_types.pop(request_id, None)
+        self.request_failed.emit(request_id, message)
