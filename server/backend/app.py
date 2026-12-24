@@ -1,4 +1,5 @@
 """Python application dispatcher for QuizzHub; TCP networking lives in C."""
+
 from __future__ import annotations
 
 import hashlib
@@ -9,11 +10,21 @@ from contextlib import contextmanager
 from .auth import AuthMixin
 from .questions import QuestionMixin
 from .common import ApiError, fail
+from .rooms import RoomMixin
 
-TYPES = {"PING", "REGISTER", "LOGIN", "LOGOUT", "LIST_QUESTIONS", "CREATE_QUESTION", "UPDATE_QUESTION"}
+TYPES = {
+    "PING",
+    "REGISTER",
+    "LOGIN",
+    "LOGOUT",
+    "LIST_QUESTIONS",
+    "CREATE_QUESTION",
+    "UPDATE_QUESTION",
+    "CREATE_ROOM",
+}
 
 
-class Application(AuthMixin, QuestionMixin):
+class Application(AuthMixin, QuestionMixin, RoomMixin):
     def __init__(self, db: sqlite3.Connection):
         self.db = db
 
@@ -52,7 +63,11 @@ class Application(AuthMixin, QuestionMixin):
 
     def handle_request(self, request: dict, peer_ip: str) -> dict:
         request_id = request.get("request_id") if isinstance(request, dict) else None
-        if not isinstance(request_id, str) or not request_id or len(request_id.encode()) >= 128:
+        if (
+            not isinstance(request_id, str)
+            or not request_id
+            or len(request_id.encode()) >= 128
+        ):
             request_id = None
         try:
             if not isinstance(request, dict):

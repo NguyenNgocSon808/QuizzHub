@@ -1,0 +1,95 @@
+"""Python business handlers for rooms."""
+
+from __future__ import annotations
+
+from .common import fail, require_int
+
+
+class RoomMixin:
+    def create_room(self, user, p, token):
+        if user["role"] not in ("HOST", "ADMIN"):
+            fail("FORBIDDEN", "Only HOST or ADMIN can create rooms")
+
+        name = p.get("name")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name.strip().encode()) > 100
+        ):
+            fail("BAD_REQUEST", "Invalid room name")
+
+        name = name.strip()
+        duration = require_int(p, "duration_seconds", 60, 7200)
+        rules = p.get("rules")
+
+        if not isinstance(rules, list) or not 1 <= len(rules) <= 16:
+            fail("BAD_REQUEST", "rules must contain 1 to 16 items")
+
+        normalized_rules = []
+        seen = set()
+
+        for rule in rules:
+            if (
+                not isinstance(rule, dict)
+                or not isinstance(rule.get("topic"), str)
+                or not rule["topic"].strip()
+                or rule.get("difficulty") not in ("easy", "medium", "hard")
+            ):
+                fail("BAD_REQUEST", "Invalid room rule")
+
+            topic = rule["topic"].strip()
+            quantity = require_int(rule, "quantity", 1, 50)
+            key = (topic, rule["difficulty"])
+
+            if key in seen:
+                fail("BAD_REQUEST", "Duplicate room rule")
+
+            seen.add(key)
+            normalized_rules.append(
+                {
+                    "topic": topic,
+                    "difficulty": rule["difficulty"],
+                    "quantity": quantity,
+                }
+            )
+
+        with self.transaction():
+            for rule in normalized_rules:
+                key = (rule["topic"], rule["difficulty"])
+                count = self.one(
+                    "SELECT COUNT(*) FROM questions "
+                    "WHERE is_active=1 AND topic=? AND difficulty=?",
+                    key,
+                )[0]
+
+                if count < rule["quantity"]:
+                    fail(
+                        "CONFLICT",
+                        f"Not enough active questions for topic {key[0]}, "
+                        f"difficulty {key[1]}: need {rule['quantity']}, "
+                        f"available {count}",
+                    )
+
+            room_id = self.db.execute(
+                "INSERT INTO exam_rooms(owner_id,name,duration_seconds) VALUES(?,?,?)",
+                (user["id"], name, duration),
+            ).lastrowid
+
+            for rule in normalized_rules:
+                self.db.execute(
+                    "INSERT INTO room_question_rules"
+                    "(room_id,topic,difficulty,quantity) VALUES(?,?,?,?)",
+                    (
+                        room_id,
+                        rule["topic"],
+                        rule["difficulty"],
+                        rule["quantity"],
+                    ),
+                )
+
+        return {
+            "room_id": room_id,
+            "name": name,
+            "status": "WAITING",
+            "duration_seconds": duration,
+        }
