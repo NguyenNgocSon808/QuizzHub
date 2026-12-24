@@ -7,12 +7,13 @@ import sys
 from contextlib import contextmanager
 
 from .auth import AuthMixin
+from .questions import QuestionMixin
 from .common import ApiError, fail
 
-TYPES = {"PING", "REGISTER", "LOGIN", "LOGOUT"}
+TYPES = {"PING", "REGISTER", "LOGIN", "LOGOUT", "LIST_QUESTIONS", "CREATE_QUESTION", "UPDATE_QUESTION"}
 
 
-class Application(AuthMixin):
+class Application(AuthMixin, QuestionMixin):
     def __init__(self, db: sqlite3.Connection):
         self.db = db
 
@@ -44,6 +45,10 @@ class Application(AuthMixin):
         if row is None:
             fail("UNAUTHORIZED", "Session is invalid or expired")
         return dict(row)
+
+    def admin(self, user):
+        if user["role"] != "ADMIN":
+            fail("FORBIDDEN", "Administrator access required")
 
     def handle_request(self, request: dict, peer_ip: str) -> dict:
         request_id = request.get("request_id") if isinstance(request, dict) else None
