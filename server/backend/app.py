@@ -21,6 +21,7 @@ TYPES = {
     "CREATE_QUESTION",
     "UPDATE_QUESTION",
     "CREATE_ROOM",
+    "LIST_ROOMS",
 }
 
 

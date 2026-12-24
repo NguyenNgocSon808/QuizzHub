@@ -165,6 +165,9 @@ class TcpApiService(QObject):
             authenticated=True,
         )
 
+    def list_rooms(self) -> str:
+        return self.request("LIST_ROOMS", {}, authenticated=True)
+
     @Slot(str, object)
     def _handle_response(self, request_id: str, raw_response: object) -> None:
         request_type = self._pending_types.pop(request_id, "")
