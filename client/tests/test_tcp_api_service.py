@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, QEventLoop, QThread, QTimer
+
+from client.app.services.tcp_api_service import TcpApiService
+
+
+def _read_line(connection: socket.socket) -> dict[str, object]:
+    received = bytearray()
+    while b"\n" not in received:
+        chunk = connection.recv(4096)
+        if not chunk:
+            raise AssertionError("Client closed the connection before its request")
+        received.extend(chunk)
+    return json.loads(received.split(b"\n", 1)[0].decode("utf-8"))
+
+
+def _send_json(connection: socket.socket, payload: dict[str, object]) -> None:
+    connection.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+
+
+def test_tcp_api_service_runs_auth_in_worker_thread_and_tracks_session_token() -> None:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    host, port = listener.getsockname()
+    server_errors: list[BaseException] = []
+
+    def fake_server() -> None:
+        try:
+            connection, _ = listener.accept()
+            with connection:
+                reg = _read_line(connection)
+                assert reg["type"] == "REGISTER"
+                _send_json(
+                    connection,
+                    {
+                        "type": "OK",
+                        "request_id": reg["request_id"],
+                        "data": {"user": {"id": 1, "username": "son_gui", "role": "STUDENT"}},
+                    },
+                )
+
+                bad_login = _read_line(connection)
+                assert bad_login["type"] == "LOGIN"
+                _send_json(
+                    connection,
+                    {
+                        "type": "ERROR",
+                        "request_id": bad_login["request_id"],
+                        "error": {"code": "UNAUTHORIZED", "message": "Invalid username or password"},
+                    },
+                )
+
+                ok_login = _read_line(connection)
+                assert ok_login["type"] == "LOGIN"
+                time.sleep(0.05)  # simulate slow server; GUI thread must stay unblocked
+                _send_json(
+                    connection,
+                    {
+                        "type": "OK",
+                        "request_id": ok_login["request_id"],
+                        "data": {
+                            "token": "a" * 64,
+                            "expires_at": "2026-12-25 00:00:00",
+                            "user": {
+                                "id": 1,
+                                "username": "son_gui",
+                                "display_name": "son_gui",
+                                "role": "STUDENT",
+                            },
+                        },
+                    },
+                )
+
+                logout = _read_line(connection)
+                assert logout["type"] == "LOGOUT"
+                assert logout["token"] == "a" * 64
+                _send_json(
+                    connection,
+                    {
+                        "type": "OK",
+                        "request_id": logout["request_id"],
+                        "data": {"logged_out": True},
+                    },
+                )
+        except BaseException as exc:  # pragma: no cover
+            server_errors.append(exc)
+        finally:
+            listener.close()
+
+    thread = threading.Thread(target=fake_server, daemon=True)
+    thread.start()
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    service = TcpApiService(str(host), int(port), timeout=2.0)
+    assert service._worker.thread() is not QThread.currentThread()
+
+    succeeded: dict[str, object] = {}
+    failed: dict[str, str] = {}
+    loop = QEventLoop()
+
+    def _on_ok(req_id: str, resp: object) -> None:
+        succeeded[req_id] = resp
+        if loop.isRunning():
+            loop.quit()
+
+    def _on_err(req_id: str, msg: str) -> None:
+        failed[req_id] = msg
+        if loop.isRunning():
+            loop.quit()
+
+    service.request_succeeded.connect(_on_ok)
+    service.request_failed.connect(_on_err)
+
+    def wait_for(req_id: str) -> None:
+        if req_id in succeeded or req_id in failed:
+            return
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(loop.quit)
+        timer.start(2500)
+        while req_id not in succeeded and req_id not in failed and timer.isActive():
+            loop.exec()
+        timer.stop()
+
+    try:
+        reg_id = service.register("son_gui", "StrongPass123", "STUDENT")
+        wait_for(reg_id)
+        assert reg_id in succeeded
+        assert not service.authenticated
+
+        bad_id = service.login("son_gui", "WrongPass123")
+        wait_for(bad_id)
+        assert "UNAUTHORIZED" in failed[bad_id]
+        assert not service.authenticated
+
+        ok_id = service.login("son_gui", "StrongPass123")
+        wait_for(ok_id)
+        assert ok_id in succeeded
+        assert service.authenticated
+        assert service.token == "a" * 64
+
+        out_id = service.logout()
+        wait_for(out_id)
+        assert out_id in succeeded
+        assert not service.authenticated
+        assert service.token is None
+    finally:
+        service.close()
+        thread.join(timeout=2.0)
+
+    assert not server_errors
+
+
+def test_live_auth_and_main_window_end_to_end_with_live_c_gateway() -> None:
+    server_dir = Path(__file__).resolve().parents[2] / "server"
+    binary = server_dir / "build" / ("quizzhub-server.exe" if os.name == "nt" else "quizzhub-server")
+    assert binary.exists(), f"Missing server binary: {binary}; run make first"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "gui_auth.db"
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = int(probe.getsockname()[1])
+
+        env = dict(os.environ, QUIZZHUB_DB_PATH=str(db_path))
+        server = subprocess.Popen(
+            [str(binary), str(port)],
+            cwd=server_dir,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.3) as conn:
+                        conn.sendall(b'{"type":"PING","request_id":"ready","payload":{}}\n')
+                        if _read_line(conn).get("type") == "OK":
+                            break
+                except (OSError, AssertionError, ValueError):
+                    time.sleep(0.05)
+            else:
+                raise AssertionError("Server did not start in time")
+
+            script = f"""
+from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtWidgets import QApplication
+from client.app.services.tcp_api_service import TcpApiService
+from client.app.ui.live_main_window import LiveMainWindow
+
+app = QApplication([])
+service = TcpApiService("127.0.0.1", {port}, timeout=3.0)
+window = LiveMainWindow(service)
+window.show()
+
+def wait_until(cond, ms=3000):
+    loop = QEventLoop()
+    timer = QTimer()
+    timer.timeout.connect(lambda: cond() and loop.quit())
+    timer.start(20)
+    QTimer.singleShot(ms, loop.quit)
+    if not cond():
+        loop.exec()
+    timer.stop()
+    assert cond(), "Timed out waiting for UI condition"
+
+# 1. Register through LiveAuthPage
+window.auth.register_username.setText("gui_student")
+window.auth.register_password.setText("GuiPass123")
+window.auth.register_confirm.setText("GuiPass123")
+window.auth._register()
+wait_until(lambda: "#16A34A" in window.auth.login_notice.styleSheet())
+assert window.auth.stack.currentIndex() == 0
+
+# 2. Wrong password displays red error and stays on auth screen
+window.auth.login_password.setText("WrongPass123")
+window.auth._login()
+wait_until(lambda: "#DC2626" in window.auth.login_notice.styleSheet() and bool(window.auth.login_notice.text()))
+assert window.user is None
+assert not service.authenticated
+
+# 3. Valid login opens LiveDashboardPage inside LiveMainWindow
+window.auth.login_password.setText("GuiPass123")
+window.auth._login()
+wait_until(lambda: window.user is not None and window.root.currentIndex() == 1)
+assert window.user.username == "gui_student"
+assert service.authenticated
+assert "gui_student" in window.dashboard.session_label.text()
+
+# 4. Logout revokes session and returns cleanly to auth page
+window.dashboard._logout()
+wait_until(lambda: window.user is None and window.root.currentWidget() is window.auth)
+assert not service.authenticated
+
+window.close()
+"""
+            gui_env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+            subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=str(server_dir.parent),
+                env=gui_env,
+                check=True,
+                timeout=30,
+            )
+        finally:
+            server.terminate()
+            server.wait(timeout=3)
+            if server.stderr:
+                server.stderr.close()
+            if os.name == "nt":
+                time.sleep(0.2)
