@@ -138,3 +138,11 @@ Response (`OK`):
 ```
 
 Mọi request được bảo vệ gửi thiếu `token`, dùng `token` sai, `token` đã bị thu hồi hoặc `token` hết hạn đều nhận lỗi `UNAUTHORIZED`.
+
+### Question bank (ADMIN)
+
+All three requests require a valid ADMIN session. Other roles receive FORBIDDEN.
+
+- LIST_QUESTIONS: optional query, topic, difficulty, include_inactive (0/1), limit (1?20), offset. Returns questions, limit, offset, has_more. Each question includes four options, correct_option_index, explanation and is_active.
+- CREATE_QUESTION: payload includes content, topic, difficulty (easy/medium/hard), options (four strings), correct_option_index (0?3), optional explanation. Returns question_id and created.
+- UPDATE_QUESTION: payload includes id, optional question (same structure as CREATE_QUESTION) and/or is_active (0/1). Returns question_id and updated.

@@ -30,3 +30,13 @@ Database SQLite runtime mặc định nằm tại `server/data/exam.db` (đượ
 - SQLite luôn bật `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL` và `PRAGMA busy_timeout = 5000`.
 - `questions.correct_option_id` được cập nhật sau khi tạo đủ 4 bản ghi trong `question_options`.
 - Mọi thay đổi schema mới phải được thêm thành file migration tiếp theo, không sửa ngược các file migration đã phát hành.
+
+## Question bank seed and Turso
+
+Run from the repository root:
+
+- `python scripts/seed_db.py` adds bundled demo questions to SQLite.
+- `python -m pip install -r scripts/requirements-turso.txt` installs the optional cloud import dependencies.
+- Configure `.env` using `.env.example`, then run `python scripts/turso_sync.py` to read questions from Turso into SQLite.
+
+Both commands accept `--db PATH` and preserve existing records. Questions matching content, topic and difficulty are skipped. Turso import reads the cloud only and does not synchronize accounts, rooms or attempts. The database used by the running server remains SQLite.
