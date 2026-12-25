@@ -6,9 +6,11 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox,
-    QPushButton, QTableWidget, QTableWidgetItem, QTextEdit, QToolButton,
+    QTableWidget, QTableWidgetItem, QTextEdit, QToolButton,
     QVBoxLayout, QWidget,
 )
+
+from .widgets import PrimaryButton, SecondaryButton
 
 
 def _response_data(response: object) -> dict[str, Any]:
@@ -113,7 +115,7 @@ class QuestionBankPage(QWidget):
         subtitle.setObjectName("subtle")
         copy.addWidget(subtitle)
         header.addLayout(copy, 1)
-        add = QPushButton("＋ Thêm câu hỏi")
+        add = PrimaryButton("＋ Thêm câu hỏi")
         add.clicked.connect(self._add)
         header.addWidget(add)
         root.addLayout(header)
@@ -137,7 +139,7 @@ class QuestionBankPage(QWidget):
         self.include_inactive = QCheckBox("Hiện câu đã disable")
         self.include_inactive.setChecked(True)
         self.include_inactive.toggled.connect(self._apply_filters)
-        refresh = QPushButton("Lọc")
+        refresh = SecondaryButton("Lọc")
         refresh.clicked.connect(self._apply_filters)
         filter_layout.addWidget(self.query, 3)
         filter_layout.addWidget(self.topic, 2)
@@ -159,9 +161,9 @@ class QuestionBankPage(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
         root.addWidget(self.table, 1)
         pagination = QHBoxLayout()
-        self.previous = QPushButton("← Trước")
+        self.previous = SecondaryButton("← Trước")
         self.previous.clicked.connect(self._previous)
-        self.next = QPushButton("Sau →")
+        self.next = SecondaryButton("Sau →")
         self.next.clicked.connect(self._next)
         pagination.addWidget(self.previous)
         pagination.addWidget(self.next)
@@ -170,7 +172,8 @@ class QuestionBankPage(QWidget):
 
         self.service.request_succeeded.connect(self._on_success)
         self.service.request_failed.connect(self._on_failure)
-        self.refresh()
+        self.previous.setEnabled(False)
+        self.next.setEnabled(False)
 
     def _apply_filters(self) -> None:
         self.offset = 0
@@ -188,6 +191,9 @@ class QuestionBankPage(QWidget):
 
     def refresh(self) -> None:
         self.notice.setText("Đang tải câu hỏi…")
+        self.previous.setEnabled(False)
+        self.next.setEnabled(False)
+        self._pending = {key: action for key, action in self._pending.items() if action != "list"}
         request_id = self.service.list_questions(
             query=self.query.text().strip(),
             topic=self.topic.text().strip(),
