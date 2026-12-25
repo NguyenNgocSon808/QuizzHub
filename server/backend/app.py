@@ -22,6 +22,8 @@ TYPES = {
     "UPDATE_QUESTION",
     "CREATE_ROOM",
     "LIST_ROOMS",
+    "JOIN_ROOM",
+    "GET_ROOM_LOBBY",
 }
 
 
@@ -34,6 +36,19 @@ class Application(AuthMixin, QuestionMixin, RoomMixin):
 
     def rows(self, sql: str, args=()):
         return [dict(row) for row in self.db.execute(sql, args)]
+
+    def room(self, room_id: int) -> dict:
+        row = self.one("SELECT * FROM exam_rooms WHERE id=?", (room_id,))
+        if row is None:
+            fail("NOT_FOUND", "Room not found")
+        return dict(row)
+
+    def participant(self, room_id: int, user_id: int) -> dict | None:
+        row = self.one(
+            "SELECT * FROM room_participants WHERE room_id=? AND user_id=?",
+            (room_id, user_id),
+        )
+        return dict(row) if row else None
 
     @contextmanager
     def transaction(self):
