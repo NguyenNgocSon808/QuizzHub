@@ -168,6 +168,16 @@ class TcpApiService(QObject):
     def list_rooms(self) -> str:
         return self.request("LIST_ROOMS", {}, authenticated=True)
 
+    def join_room(self, room_id: int) -> str:
+        return self.request("JOIN_ROOM", {"room_id": room_id}, authenticated=True)
+
+    def get_room_lobby(self, room_id: int) -> str:
+        return self.request(
+            "GET_ROOM_LOBBY",
+            {"room_id": room_id},
+            authenticated=True,
+        )
+
     @Slot(str, object)
     def _handle_response(self, request_id: str, raw_response: object) -> None:
         request_type = self._pending_types.pop(request_id, "")

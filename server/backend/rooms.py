@@ -107,3 +107,67 @@ class RoomMixin:
             (user["id"],),
         )
         return {"rooms": rooms}
+
+    def join_room(self, user, p, token):
+        room_id = require_int(p, "room_id")
+
+        with self.transaction():
+            room = self.room(room_id)
+
+            if room["status"] != "WAITING":
+                fail("CONFLICT", "Room is not waiting")
+
+            if self.participant(room_id, user["id"]):
+                fail("CONFLICT", "Already joined this room")
+
+            self.db.execute(
+                "INSERT INTO room_participants(room_id,user_id) VALUES(?,?)",
+                (room_id, user["id"]),
+            )
+
+            count = self.one(
+                "SELECT COUNT(*) FROM room_participants WHERE room_id=?",
+                (room_id,),
+            )[0]
+
+        return {
+            "room_id": room_id,
+            "status": "WAITING",
+            "participant_state": "JOINED",
+            "participant_count": count,
+        }
+
+    def get_room_lobby(self, user, p, token):
+        room_id = require_int(p, "room_id")
+        room = self.room(room_id)
+        owner = room["owner_id"] == user["id"]
+
+        if not owner and not self.participant(room_id, user["id"]):
+            fail("FORBIDDEN", "Room access denied")
+
+        participants = self.rows(
+            "SELECT p.user_id,"
+            "COALESCE(NULLIF(u.display_name,''),u.username) AS display_name,"
+            "p.state "
+            "FROM room_participants p "
+            "JOIN users u ON u.id=p.user_id "
+            "WHERE p.room_id=? ORDER BY u.username",
+            (room_id,),
+        )
+
+        return {
+            "room": {
+                key: room[key]
+                for key in (
+                    "id",
+                    "name",
+                    "owner_id",
+                    "status",
+                    "duration_seconds",
+                    "started_at",
+                    "ended_at",
+                )
+            },
+            "is_owner": owner,
+            "participants": participants,
+        }
