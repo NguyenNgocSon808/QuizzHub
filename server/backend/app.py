@@ -24,6 +24,8 @@ TYPES = {
     "LIST_ROOMS",
     "JOIN_ROOM",
     "GET_ROOM_LOBBY",
+    "START_ROOM",
+    "GET_EXAM",
 }
 
 

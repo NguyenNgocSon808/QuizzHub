@@ -171,3 +171,109 @@ class RoomMixin:
             "is_owner": owner,
             "participants": participants,
         }
+
+    def start_room(self, user, p, token):
+        room_id = require_int(p, "room_id")
+        with self.transaction():
+            room = self.room(room_id)
+            if room["owner_id"] != user["id"]:
+                fail("FORBIDDEN", "Only the room owner can perform this action")
+            if room["status"] != "WAITING":
+                fail("CONFLICT", "Room has already started")
+            selected = []
+            for rule in self.rows(
+                "SELECT topic,difficulty,quantity FROM room_question_rules WHERE room_id=?",
+                (room_id,),
+            ):
+                choices = self.rows(
+                    "SELECT q.id,q.content,q.correct_option_id,q.topic,q.difficulty FROM questions q WHERE q.is_active=1 AND q.topic=? AND q.difficulty=? ORDER BY RANDOM() LIMIT ?",
+                    (rule["topic"], rule["difficulty"], rule["quantity"]),
+                )
+                if len(choices) != rule["quantity"]:
+                    fail("CONFLICT", "Not enough active questions to start room")
+                for q in choices:
+                    options = self.rows(
+                        "SELECT id,position,label,content FROM question_options WHERE question_id=? ORDER BY position",
+                        (q["id"],),
+                    )
+                    if len(options) != 4:
+                        fail("CONFLICT", "Question has incomplete options")
+                    selected.append((q, options))
+            for position, (q, options) in enumerate(selected, 1):
+                self.db.execute(
+                    "INSERT INTO room_questions(room_id,question_id,position,content_snapshot,correct_option_snapshot,topic_snapshot,difficulty_snapshot) VALUES(?,?,?,?,?,?,?)",
+                    (
+                        room_id,
+                        q["id"],
+                        position,
+                        q["content"],
+                        q["correct_option_id"],
+                        q["topic"],
+                        q["difficulty"],
+                    ),
+                )
+                for option in options:
+                    self.db.execute(
+                        "INSERT INTO room_question_options(room_id,question_id,option_id_snapshot,position,label,content_snapshot) VALUES(?,?,?,?,?,?)",
+                        (
+                            room_id,
+                            q["id"],
+                            option["id"],
+                            option["position"],
+                            option["label"],
+                            option["content"],
+                        ),
+                    )
+            self.db.execute(
+                "UPDATE exam_rooms SET status='RUNNING',started_at=datetime('now'),ended_at=datetime('now', '+' || ? || ' seconds') WHERE id=?",
+                (room["duration_seconds"], room_id),
+            )
+            count = self.db.execute(
+                "UPDATE room_participants SET state='IN_PROGRESS' WHERE room_id=? AND state='JOINED'",
+                (room_id,),
+            ).rowcount
+        return {
+            "room_id": room_id,
+            "status": "RUNNING",
+            "question_count": len(selected),
+            "participants_started": count,
+        }
+
+    def exam_questions(self, room_id, user_id):
+        questions = self.rows(
+            "SELECT q.question_id AS id,q.position,q.content_snapshot AS content,a.selected_option_id FROM room_questions q LEFT JOIN attempt_answers a ON a.room_id=q.room_id AND a.question_id=q.question_id AND a.user_id=? WHERE q.room_id=? ORDER BY q.position",
+            (user_id, room_id),
+        )
+        for q in questions:
+            q["options"] = self.rows(
+                "SELECT option_id_snapshot AS id,position,label,content_snapshot AS content FROM room_question_options WHERE room_id=? AND question_id=? ORDER BY position",
+                (room_id, q["id"]),
+            )
+            if not q["options"]:
+                q["options"] = self.rows(
+                    "SELECT id,position,label,content FROM question_options WHERE question_id=? ORDER BY position",
+                    (q["id"],),
+                )
+        return questions
+
+    def get_exam(self, user, p, token):
+        room_id = require_int(p, "room_id")
+        room = self.room(room_id)
+        if room["status"] != "RUNNING":
+            fail("CONFLICT", "Room is not running")
+        if not self.participant(room_id, user["id"]):
+            fail("FORBIDDEN", "You are not a participant")
+        remaining = max(
+            0,
+            self.one(
+                "SELECT CAST(strftime('%s',ended_at)-strftime('%s','now') AS INTEGER) FROM exam_rooms WHERE id=?",
+                (room_id,),
+            )[0],
+        )
+        return {
+            "room_id": room_id,
+            "status": "RUNNING",
+            "ended_at": room["ended_at"],
+            "remaining_seconds": remaining,
+            "questions": self.exam_questions(room_id, user["id"]),
+        }
