@@ -8,6 +8,7 @@ from typing import Any
 from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal, Slot
 
 from .network_client import NetworkClient, NetworkClientError
+from .question_api import QuestionApiMixin
 
 
 class _TcpRequestWorker(QObject):
@@ -48,7 +49,7 @@ class _TcpRequestWorker(QObject):
         self._client.close()
 
 
-class TcpApiService(QObject):
+class TcpApiService(QObject, QuestionApiMixin):
     """Non-blocking Qt service layer backed by the C TCP transport library.
 
     Every request is queued to the dedicated worker QThread and returns a
