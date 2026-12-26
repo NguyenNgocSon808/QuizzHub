@@ -203,7 +203,50 @@ class TcpApiService(QObject, QuestionApiMixin):
         return self.request("END_ROOM", {"room_id": room_id}, authenticated=True)
 
     def get_room_results(self, room_id: int) -> str:
-        return self.request("GET_ROOM_RESULTS", {"room_id": room_id}, authenticated=True)
+        return self.request(
+            "GET_ROOM_RESULTS", {"room_id": room_id}, authenticated=True
+        )
+
+    def start_practice(
+        self,
+        topic: str,
+        difficulty: str,
+        question_count: int,
+        duration_seconds: int,
+    ) -> str:
+        return self.request(
+            "START_PRACTICE",
+            {
+                "topic": topic,
+                "difficulty": difficulty,
+                "question_count": question_count,
+                "duration_seconds": duration_seconds,
+            },
+            authenticated=True,
+        )
+
+    def save_practice_answer(
+        self,
+        attempt_id: int,
+        question_id: int,
+        selected_option_position: int,
+    ) -> str:
+        return self.request(
+            "SAVE_PRACTICE_ANSWER",
+            {
+                "attempt_id": attempt_id,
+                "question_id": question_id,
+                "selected_option_position": selected_option_position,
+            },
+            authenticated=True,
+        )
+
+    def submit_practice(self, attempt_id: int) -> str:
+        return self.request(
+            "SUBMIT_PRACTICE",
+            {"attempt_id": attempt_id},
+            authenticated=True,
+        )
 
     @Slot(str, object)
     def _handle_response(self, request_id: str, raw_response: object) -> None:
