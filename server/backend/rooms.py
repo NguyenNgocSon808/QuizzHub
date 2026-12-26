@@ -322,3 +322,79 @@ class RoomMixin:
             )
 
         return {"saved": True}
+
+    def finish_exam(self, room_id, user_id, auto=False):
+        participant = self.participant(room_id, user_id)
+        if not participant or participant["state"] in ("SUBMITTED", "AUTO_SUBMITTED"):
+            return
+        total = self.one(
+            "SELECT COUNT(*) FROM room_questions WHERE room_id=?", (room_id,)
+        )[0]
+        correct = self.one(
+            "SELECT COUNT(*) FROM room_questions q JOIN attempt_answers a ON a.room_id=q.room_id AND a.question_id=q.question_id AND a.user_id=? WHERE q.room_id=? AND a.selected_option_id=q.correct_option_snapshot",
+            (user_id, room_id),
+        )[0]
+        score = 10.0 * correct / total if total else 0.0
+        self.db.execute(
+            "UPDATE room_participants SET state=?,submitted_at=datetime('now'),score=?,correct_count=? WHERE room_id=? AND user_id=?",
+            (
+                "AUTO_SUBMITTED" if auto else "SUBMITTED",
+                score,
+                correct,
+                room_id,
+                user_id,
+            ),
+        )
+
+    def submit_exam(self, user, p, token):
+        room_id = require_int(p, "room_id")
+        with self.transaction():
+            room = self.room(room_id)
+            participant = self.participant(room_id, user["id"])
+            if not participant:
+                fail("FORBIDDEN", "You are not a participant")
+            if participant["state"] not in ("SUBMITTED", "AUTO_SUBMITTED"):
+                if room["status"] not in ("RUNNING", "ENDED"):
+                    fail("CONFLICT", "Exam has not started")
+                expired = (
+                    room["status"] == "ENDED"
+                    or self.one(
+                        "SELECT ended_at<=datetime('now') FROM exam_rooms WHERE id=?",
+                        (room_id,),
+                    )[0]
+                )
+                self.finish_exam(room_id, user["id"], bool(expired))
+            participant = self.participant(room_id, user["id"])
+            total = self.one(
+                "SELECT COUNT(*) FROM room_questions WHERE room_id=?", (room_id,)
+            )[0]
+        return {
+            "room_id": room_id,
+            "state": participant["state"],
+            "correct_count": participant["correct_count"],
+            "total": total,
+            "score": round(participant["score"], 2),
+        }
+
+    def finish_room(self, room_id, actor=None):
+        room = self.room(room_id)
+        if room["status"] != "RUNNING":
+            fail("CONFLICT", "Room is not running")
+        for part in self.rows(
+            "SELECT user_id FROM room_participants WHERE room_id=? AND state IN ('JOINED','IN_PROGRESS')",
+            (room_id,),
+        ):
+            self.finish_exam(room_id, part["user_id"], True)
+        self.db.execute(
+            "UPDATE exam_rooms SET status='ENDED', ended_at=CASE WHEN ended_at IS NULL OR ended_at>datetime('now') THEN datetime('now') ELSE ended_at END WHERE id=?",
+            (room_id,),
+        )
+
+    def end_room(self, user, p, token):
+        room_id = require_int(p, "room_id")
+        with self.transaction():
+            room = self.room(room_id)
+            if room["owner_id"] != user["id"]:
+                fail("FORBIDDEN", "Only the room owner can perform this action")
+            self.finish_room(room_id, user["id"])
+        return {"room_id": room_id, "status": "ENDED"}
