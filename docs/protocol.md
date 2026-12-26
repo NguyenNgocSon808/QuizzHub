@@ -146,3 +146,22 @@ All three requests require a valid ADMIN session. Other roles receive FORBIDDEN.
 - LIST_QUESTIONS: optional query, topic, difficulty, include_inactive (0/1), limit (1?20), offset. Returns questions, limit, offset, has_more. Each question includes four options, correct_option_index, explanation and is_active.
 - CREATE_QUESTION: payload includes content, topic, difficulty (easy/medium/hard), options (four strings), correct_option_index (0?3), optional explanation. Returns question_id and created.
 - UPDATE_QUESTION: payload includes id, optional question (same structure as CREATE_QUESTION) and/or is_active (0/1). Returns question_id and updated.
+
+---
+
+## Kiểm soát quyền truy cập (Access Control)
+
+Mọi kiểm tra xác thực và phân quyền được thực thi bắt buộc ở backend phía server (`server/backend/app.py`); giao diện client chỉ ẩn/hiện thao tác cho tiện sử dụng và không được xem là hàng rào bảo mật.
+
+- **`UNAUTHORIZED`**: thiếu `token`, `token` không hợp lệ, phiên đã `LOGOUT` hoặc đã quá hạn `expires_at`.
+- **`FORBIDDEN`**: `token` hợp lệ nhưng người dùng không đủ vai trò (`role`), không phải chủ phòng (`owner_id`), hoặc không phải thí sinh của phòng (`room_participants`).
+
+| Request | Yêu cầu token | Chính sách quyền |
+|---|---|---|
+| `PING`, `REGISTER`, `LOGIN` | Không | Công khai |
+| `LOGOUT`, `LIST_ROOMS`, `JOIN_ROOM` | Bắt buộc | Mọi tài khoản đã đăng nhập hợp lệ |
+| `LIST_QUESTIONS`, `CREATE_QUESTION`, `UPDATE_QUESTION` | Bắt buộc | Chỉ vai trò `ADMIN` (`STUDENT`/`HOST` nhận `FORBIDDEN`) |
+| `CREATE_ROOM` | Bắt buộc | Chỉ vai trò `HOST` hoặc `ADMIN` (`STUDENT` nhận `FORBIDDEN`) |
+| `GET_ROOM_LOBBY` | Bắt buộc | Chỉ chủ phòng (`owner_id`) hoặc thí sinh đã tham gia phòng |
+| `START_ROOM`, `END_ROOM` | Bắt buộc | Chỉ đúng chủ phòng (`owner_id`); mọi tài khoản khác nhận `FORBIDDEN` |
+| `GET_EXAM`, `SAVE_ANSWER`, `SUBMIT_EXAM` | Bắt buộc | Chỉ thí sinh đã tham gia phòng (`room_participants`); kiểm tra tư cách trước khi trả lỗi trạng thái phòng |
