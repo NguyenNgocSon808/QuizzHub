@@ -12,6 +12,8 @@ from .questions import QuestionMixin
 from .common import ApiError, fail
 from .rooms import RoomMixin
 
+PUBLIC_TYPES = frozenset({"PING", "REGISTER", "LOGIN"})
+
 TYPES = {
     "PING",
     "REGISTER",
@@ -85,6 +87,7 @@ class Application(AuthMixin, QuestionMixin, RoomMixin):
 
     def user(self, token: object) -> dict:
         if not isinstance(token, str) or not token:
+            self.audit_denied(None)
             fail("UNAUTHORIZED", "Session token is required")
         row = self.one(
             "SELECT u.id,u.username,u.role,u.display_name,u.created_at "
@@ -93,12 +96,40 @@ class Application(AuthMixin, QuestionMixin, RoomMixin):
             (hashlib.sha256(token.encode()).hexdigest(),),
         )
         if row is None:
+            self.audit_denied(None)
             fail("UNAUTHORIZED", "Session is invalid or expired")
         return dict(row)
 
-    def admin(self, user):
-        if user["role"] != "ADMIN":
-            fail("FORBIDDEN", "Administrator access required")
+    def audit_denied(self, user: dict | None) -> None:
+        """Central hook invoked on authorization/authentication denials."""
+        del user
+
+    def require_roles(self, user: dict, roles: tuple[str, ...], message: str) -> None:
+        if user.get("role") not in roles:
+            self.audit_denied(user)
+            fail("FORBIDDEN", message)
+
+    def admin(self, user: dict) -> None:
+        self.require_roles(user, ("ADMIN",), "Administrator access required")
+
+    def require_room_owner(self, room: dict, user: dict) -> None:
+        if room["owner_id"] != user["id"]:
+            self.audit_denied(user)
+            fail("FORBIDDEN", "Only the room owner can perform this action")
+
+    def require_room_participant(self, room_id: int, user: dict) -> dict:
+        participant = self.participant(room_id, user["id"])
+        if participant is None:
+            self.audit_denied(user)
+            fail("FORBIDDEN", "You are not a participant")
+        return participant
+
+    def require_room_member(self, room: dict, user: dict) -> bool:
+        is_owner = room["owner_id"] == user["id"]
+        if not is_owner and self.participant(room["id"], user["id"]) is None:
+            self.audit_denied(user)
+            fail("FORBIDDEN", "Room access denied")
+        return is_owner
 
     def handle_request(self, request: dict, peer_ip: str) -> dict:
         request_id = request.get("request_id") if isinstance(request, dict) else None
@@ -121,12 +152,13 @@ class Application(AuthMixin, QuestionMixin, RoomMixin):
             payload = request.get("payload", {})
             if not isinstance(payload, dict):
                 fail("BAD_REQUEST", "payload must be a JSON object")
-            if kind == "PING":
-                data = {"message": "pong"}
-            elif kind == "REGISTER":
-                data = self.register(payload)
-            elif kind == "LOGIN":
-                data = self.login(payload, peer_ip)
+            if kind in PUBLIC_TYPES:
+                if kind == "PING":
+                    data = {"message": "pong"}
+                elif kind == "REGISTER":
+                    data = self.register(payload)
+                else:
+                    data = self.login(payload, peer_ip)
             else:
                 user = self.user(request.get("token"))
                 data = getattr(self, kind.lower())(user, payload, request.get("token"))

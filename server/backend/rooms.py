@@ -7,8 +7,7 @@ from .common import fail, require_int
 
 class RoomMixin:
     def create_room(self, user, p, token):
-        if user["role"] not in ("HOST", "ADMIN"):
-            fail("FORBIDDEN", "Only HOST or ADMIN can create rooms")
+        self.require_roles(user, ("HOST", "ADMIN"), "Only HOST or ADMIN can create rooms")
 
         name = p.get("name")
         if (
@@ -140,10 +139,7 @@ class RoomMixin:
     def get_room_lobby(self, user, p, token):
         room_id = require_int(p, "room_id")
         room = self.room(room_id)
-        owner = room["owner_id"] == user["id"]
-
-        if not owner and not self.participant(room_id, user["id"]):
-            fail("FORBIDDEN", "Room access denied")
+        owner = self.require_room_member(room, user)
 
         participants = self.rows(
             "SELECT p.user_id,"
@@ -176,8 +172,7 @@ class RoomMixin:
         room_id = require_int(p, "room_id")
         with self.transaction():
             room = self.room(room_id)
-            if room["owner_id"] != user["id"]:
-                fail("FORBIDDEN", "Only the room owner can perform this action")
+            self.require_room_owner(room, user)
             if room["status"] != "WAITING":
                 fail("CONFLICT", "Room has already started")
             selected = []
@@ -259,10 +254,9 @@ class RoomMixin:
     def get_exam(self, user, p, token):
         room_id = require_int(p, "room_id")
         room = self.room(room_id)
+        self.require_room_participant(room_id, user)
         if room["status"] != "RUNNING":
             fail("CONFLICT", "Room is not running")
-        if not self.participant(room_id, user["id"]):
-            fail("FORBIDDEN", "You are not a participant")
         remaining = max(
             0,
             self.one(
@@ -285,10 +279,7 @@ class RoomMixin:
 
         with self.transaction():
             room = self.room(room_id)
-            participant = self.participant(room_id, user["id"])
-
-            if not participant:
-                fail("FORBIDDEN", "You are not a participant")
+            participant = self.require_room_participant(room_id, user)
 
             expired = self.one(
                 "SELECT ended_at <= datetime('now') FROM exam_rooms WHERE id=?",
@@ -350,9 +341,7 @@ class RoomMixin:
         room_id = require_int(p, "room_id")
         with self.transaction():
             room = self.room(room_id)
-            participant = self.participant(room_id, user["id"])
-            if not participant:
-                fail("FORBIDDEN", "You are not a participant")
+            participant = self.require_room_participant(room_id, user)
             if participant["state"] not in ("SUBMITTED", "AUTO_SUBMITTED"):
                 if room["status"] not in ("RUNNING", "ENDED"):
                     fail("CONFLICT", "Exam has not started")
@@ -394,7 +383,6 @@ class RoomMixin:
         room_id = require_int(p, "room_id")
         with self.transaction():
             room = self.room(room_id)
-            if room["owner_id"] != user["id"]:
-                fail("FORBIDDEN", "Only the room owner can perform this action")
+            self.require_room_owner(room, user)
             self.finish_room(room_id, user["id"])
         return {"room_id": room_id, "status": "ENDED"}

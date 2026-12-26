@@ -263,6 +263,84 @@ class AuthCoreTests(unittest.TestCase):
         self.assertEqual(expired_res["type"], "ERROR")
         self.assertEqual(expired_res["error"]["code"], "UNAUTHORIZED")  # type: ignore[index]
 
+    def test_05_room_owner_access_control(self) -> None:
+        host_reg = self.send_request(
+            "REGISTER",
+            {"username": "acl_host_owner", "password": "HostPassword123", "role": "HOST"},
+            request_id="acl-reg-host",
+        )
+        self.assertEqual(host_reg["type"], "OK")
+        host_login = self.send_request(
+            "LOGIN",
+            {"username": "acl_host_owner", "password": "HostPassword123"},
+            request_id="acl-login-host",
+        )
+        host_token = host_login["data"]["token"]  # type: ignore[index]
+        host_id = host_login["data"]["user"]["id"]  # type: ignore[index]
+
+        student_reg = self.send_request(
+            "REGISTER",
+            {"username": "acl_student_nonowner", "password": "StudentPassword123", "role": "STUDENT"},
+            request_id="acl-reg-student",
+        )
+        self.assertEqual(student_reg["type"], "OK")
+        student_login = self.send_request(
+            "LOGIN",
+            {"username": "acl_student_nonowner", "password": "StudentPassword123"},
+            request_id="acl-login-student",
+        )
+        student_token = student_login["data"]["token"]  # type: ignore[index]
+
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+            question_id = db.execute(
+                "INSERT INTO questions(content, topic, difficulty, is_active) "
+                "VALUES ('Owner start question', 'TCP Socket', 'easy', 1)"
+            ).lastrowid
+            option_ids = []
+            for position, label in enumerate("ABCD", start=1):
+                option_ids.append(
+                    db.execute(
+                        "INSERT INTO question_options(question_id, label, content, position) "
+                        "VALUES (?, ?, ?, ?)",
+                        (question_id, label, f"Option {label}", position),
+                    ).lastrowid
+                )
+            db.execute(
+                "UPDATE questions SET correct_option_id = ? WHERE id = ?",
+                (option_ids[0], question_id),
+            )
+            room_id = db.execute(
+                "INSERT INTO exam_rooms(owner_id, name, status, duration_seconds) "
+                "VALUES (?, 'Owner ACL Room', 'WAITING', 600)",
+                (host_id,),
+            ).lastrowid
+            db.execute(
+                "INSERT INTO room_question_rules(room_id, topic, difficulty, quantity) "
+                "VALUES (?, 'TCP Socket', 'easy', 1)",
+                (room_id,),
+            )
+            db.commit()
+
+        # Student attempts START_ROOM -> FORBIDDEN
+        forbidden = self.send_request(
+            "START_ROOM",
+            {"room_id": room_id},
+            request_id="start-forbidden",
+            token=student_token,
+        )
+        self.assertEqual(forbidden["type"], "ERROR")
+        self.assertEqual(forbidden["error"]["code"], "FORBIDDEN")  # type: ignore[index]
+
+        # Owner calls START_ROOM -> OK
+        allowed = self.send_request(
+            "START_ROOM",
+            {"room_id": room_id},
+            request_id="start-allowed",
+            token=host_token,
+        )
+        self.assertEqual(allowed["type"], "OK")
+        self.assertEqual(allowed["data"]["status"], "RUNNING")  # type: ignore[index]
+
 
 if __name__ == "__main__":
     unittest.main()
