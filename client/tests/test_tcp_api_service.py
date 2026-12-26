@@ -238,6 +238,8 @@ window.auth._login()
 wait_until(lambda: window.user is not None and window.root.currentIndex() == 1)
 assert window.user.username == "gui_student"
 assert service.authenticated
+assert "questions" not in window.nav_buttons
+assert "questions" not in window.page_map
 assert "gui_student" in window.dashboard.session_label.text()
 
 # 4. Logout revokes session and returns cleanly to auth page
@@ -245,6 +247,64 @@ window.dashboard._logout()
 wait_until(lambda: window.user is None and window.root.currentWidget() is window.auth)
 assert not service.authenticated
 
+# 5. Register an administrator and open the bank through the sidebar.
+window.auth.register_username.setText("gui_admin")
+window.auth.register_password.setText("AdminPass123")
+window.auth.register_confirm.setText("AdminPass123")
+window.auth.register_role.setCurrentIndex(window.auth.register_role.findData("ADMIN"))
+window.auth._register()
+wait_until(lambda: "#16A34A" in window.auth.login_notice.styleSheet())
+window.auth.login_password.setText("AdminPass123")
+window.auth._login()
+wait_until(lambda: window.user is not None and window.user.role == "ADMIN")
+window.nav_buttons["questions"].click()
+bank = window.page_map["questions"]
+wait_until(lambda: not bank._pending)
+assert window.pages.currentWidget() is bank
+assert bank.table.rowCount() == 0
+
+# Create through the real service, then filter and edit through the page.
+from client.app.ui.question_bank import QuestionDialog
+from PySide6.QtWidgets import QDialog, QMessageBox
+def add_question():
+    dialog = app.activeModalWidget()
+    assert isinstance(dialog, QuestionDialog)
+    dialog.content.setPlainText("Which protocol is connection oriented?")
+    dialog.topic.setText("TCP Socket")
+    for field, value in zip(dialog.options, ["TCP", "UDP", "IP", "ARP"]):
+        field.setText(value)
+    dialog._validate_and_accept()
+QTimer.singleShot(0, add_question)
+bank._add()
+wait_until(lambda: not bank._pending and bank.table.rowCount() == 1)
+assert bank.questions[0]["correct_option_index"] == 0
+def edit_question():
+    dialog = app.activeModalWidget()
+    assert isinstance(dialog, QuestionDialog)
+    dialog.content.setPlainText("Updated TCP question")
+    dialog.correct_index.setCurrentIndex(1)
+    dialog._validate_and_accept()
+QTimer.singleShot(0, edit_question)
+bank._edit(bank.questions[0])
+wait_until(lambda: not bank._pending and bank.questions[0]["content"] == "Updated TCP question")
+assert bank.questions[0]["correct_option_index"] == 1
+bank.query.setText("no match")
+bank._apply_filters()
+wait_until(lambda: not bank._pending and bank.table.rowCount() == 0)
+bank.query.clear()
+bank._apply_filters()
+wait_until(lambda: not bank._pending and bank.table.rowCount() == 1)
+original_question = QMessageBox.question
+QMessageBox.question = lambda *args, **kwargs: QMessageBox.Yes
+try:
+    bank._toggle_active(bank.questions[0])
+    wait_until(lambda: not bank._pending and bank.questions[0]["is_active"] == 0)
+finally:
+    QMessageBox.question = original_question
+bank.include_inactive.setChecked(False)
+wait_until(lambda: not bank._pending and bank.table.rowCount() == 0)
+window.dashboard._logout()
+wait_until(lambda: window.user is None and not service.authenticated)
 window.close()
 """
             gui_env = dict(os.environ, QT_QPA_PLATFORM="offscreen")

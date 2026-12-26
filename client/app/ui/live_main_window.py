@@ -17,6 +17,7 @@ from ..config import APP_TITLE, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH
 from ..services.tcp_api_service import TcpApiService
 from .auth_pages import LiveAuthPage, LiveDashboardPage, LiveUser
 from .widgets import UserAvatar
+from .question_bank import QuestionBankPage
 
 
 class LiveMainWindow(QMainWindow):
@@ -62,6 +63,8 @@ class LiveMainWindow(QMainWindow):
         self.dashboard = LiveDashboardPage(self.service, user)
         self.dashboard.logged_out.connect(self._on_logged_out)
         self.page_map: dict[str, QWidget] = {"dashboard": self.dashboard}
+        if user.role == "ADMIN":
+            self.page_map["questions"] = QuestionBankPage(self.service)
         for page in self.page_map.values():
             self.pages.addWidget(page)
 
@@ -91,6 +94,8 @@ class LiveMainWindow(QMainWindow):
 
         self.nav_buttons: dict[str, QPushButton] = {}
         nav_items = [("dashboard", "⌂  Tổng quan")]
+        if user.role == "ADMIN":
+            nav_items.append(("questions", "Ngân hàng câu hỏi"))
         for key, text in nav_items:
             button = QPushButton(text)
             button.setObjectName("nav")
@@ -128,6 +133,9 @@ class LiveMainWindow(QMainWindow):
             return
         self.pages.setCurrentWidget(page)
         titles = {"dashboard": "Tổng quan"}
+        titles["questions"] = "Ngân hàng câu hỏi"
+        if isinstance(page, QuestionBankPage):
+            page.refresh()
         self.page_title.setText(titles.get(key, "QuizzHub"))
         for nav_key, button in self.nav_buttons.items():
             button.setChecked(nav_key == key)

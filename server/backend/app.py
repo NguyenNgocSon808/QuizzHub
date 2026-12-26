@@ -1,4 +1,5 @@
 """Python application dispatcher for QuizzHub; TCP networking lives in C."""
+
 from __future__ import annotations
 
 import hashlib
@@ -7,12 +8,31 @@ import sys
 from contextlib import contextmanager
 
 from .auth import AuthMixin
+from .questions import QuestionMixin
 from .common import ApiError, fail
+from .rooms import RoomMixin
 
-TYPES = {"PING", "REGISTER", "LOGIN", "LOGOUT"}
+TYPES = {
+    "PING",
+    "REGISTER",
+    "LOGIN",
+    "LOGOUT",
+    "LIST_QUESTIONS",
+    "CREATE_QUESTION",
+    "UPDATE_QUESTION",
+    "CREATE_ROOM",
+    "LIST_ROOMS",
+    "JOIN_ROOM",
+    "GET_ROOM_LOBBY",
+    "START_ROOM",
+    "GET_EXAM",
+    "SAVE_ANSWER",
+    "SUBMIT_EXAM",
+    "END_ROOM",
+}
 
 
-class Application(AuthMixin):
+class Application(AuthMixin, QuestionMixin, RoomMixin):
     def __init__(self, db: sqlite3.Connection):
         self.db = db
 
@@ -21,6 +41,37 @@ class Application(AuthMixin):
 
     def rows(self, sql: str, args=()):
         return [dict(row) for row in self.db.execute(sql, args)]
+
+    def room(self, room_id: int) -> dict:
+        row = self.one("SELECT * FROM exam_rooms WHERE id=?", (room_id,))
+        if row is None:
+            fail("NOT_FOUND", "Room not found")
+        return dict(row)
+
+    def participant(self, room_id: int, user_id: int) -> dict | None:
+        row = self.one(
+            "SELECT * FROM room_participants WHERE room_id=? AND user_id=?",
+            (room_id, user_id),
+        )
+        return dict(row) if row else None
+
+    def expire(self):
+        rooms = self.rows(
+            "SELECT id FROM exam_rooms "
+            "WHERE status='RUNNING' AND ended_at<=datetime('now')"
+        )
+
+        for room in rooms:
+            with self.transaction():
+                # Kiểm tra lại sau khi bắt đầu transaction.
+                expired = self.one(
+                    "SELECT 1 FROM exam_rooms "
+                    "WHERE id=? AND status='RUNNING' "
+                    "AND ended_at<=datetime('now')",
+                    (room["id"],),
+                )
+                if expired:
+                    self.finish_room(room["id"])
 
     @contextmanager
     def transaction(self):
@@ -45,9 +96,17 @@ class Application(AuthMixin):
             fail("UNAUTHORIZED", "Session is invalid or expired")
         return dict(row)
 
+    def admin(self, user):
+        if user["role"] != "ADMIN":
+            fail("FORBIDDEN", "Administrator access required")
+
     def handle_request(self, request: dict, peer_ip: str) -> dict:
         request_id = request.get("request_id") if isinstance(request, dict) else None
-        if not isinstance(request_id, str) or not request_id or len(request_id.encode()) >= 128:
+        if (
+            not isinstance(request_id, str)
+            or not request_id
+            or len(request_id.encode()) >= 128
+        ):
             request_id = None
         try:
             if not isinstance(request, dict):
