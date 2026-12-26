@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
-import sys
 from contextlib import contextmanager
 
 from .auth import AuthMixin
 from .questions import QuestionMixin
 from .common import ApiError, fail
+from .activity_log import write_log
 from .rooms import RoomMixin
 
 PUBLIC_TYPES = frozenset({"PING", "REGISTER", "LOGIN"})
@@ -37,6 +38,8 @@ TYPES = {
 class Application(AuthMixin, QuestionMixin, RoomMixin):
     def __init__(self, db: sqlite3.Connection):
         self.db = db
+        self._transaction_logs = None
+        self._denied = []
 
     def one(self, sql: str, args=()):
         return self.db.execute(sql, args).fetchone()
@@ -75,15 +78,47 @@ class Application(AuthMixin, QuestionMixin, RoomMixin):
                 if expired:
                     self.finish_room(room["id"])
 
+    def log(self, actor, action, entity_type="user", entity_id="self", detail=None):
+        detail = detail or {}
+        record = {
+            "actor_id": actor, "action": action, "entity_type": entity_type,
+            "entity_id": str(entity_id), "detail": detail,
+        }
+        try:
+            self.db.execute(
+                "INSERT INTO activity_logs(actor_id,action,entity_type,entity_id,detail_json) "
+                "VALUES(?,?,?,?,?)",
+                (actor, action, entity_type, str(entity_id), json.dumps(detail)),
+            )
+        except sqlite3.Error as error:
+            write_log({"action": "SYSTEM_ERROR", "detail": {
+                "component": "activity_logs", "error_type": type(error).__name__,
+            }})
+        if self._transaction_logs is None:
+            write_log(record)
+        else:
+            self._transaction_logs.append(record)
+
     @contextmanager
     def transaction(self):
         self.db.execute("BEGIN IMMEDIATE")
+        self._transaction_logs = []
         try:
             yield
             self.db.execute("COMMIT")
         except BaseException:
             self.db.execute("ROLLBACK")
+            self._transaction_logs = None
+            # Denied attempts remain auditable even when the operation rolled back.
+            for actor in self._denied:
+                self.log(actor, "ACCESS_DENIED")
             raise
+        else:
+            for record in self._transaction_logs:
+                write_log(record)
+        finally:
+            self._transaction_logs = None
+            self._denied.clear()
 
     def user(self, token: object) -> dict:
         if not isinstance(token, str) or not token:
@@ -102,7 +137,11 @@ class Application(AuthMixin, QuestionMixin, RoomMixin):
 
     def audit_denied(self, user: dict | None) -> None:
         """Central hook invoked on authorization/authentication denials."""
-        del user
+        actor = user["id"] if user else None
+        if self._transaction_logs is not None:
+            self._denied.append(actor)
+        else:
+            self.log(actor, "ACCESS_DENIED")
 
     def require_roles(self, user: dict, roles: tuple[str, ...], message: str) -> None:
         if user.get("role") not in roles:
@@ -170,7 +209,8 @@ class Application(AuthMixin, QuestionMixin, RoomMixin):
                 "error": {"code": error.code, "message": str(error)},
             }
         except (sqlite3.Error, ValueError, TypeError) as error:
-            print(f"backend error: {type(error).__name__}: {error}", file=sys.stderr)
+            self.log(None, "SYSTEM_ERROR", "backend", "request",
+                     {"error_type": type(error).__name__})
             return {
                 "type": "ERROR",
                 "request_id": request_id,

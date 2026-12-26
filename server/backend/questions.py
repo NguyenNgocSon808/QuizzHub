@@ -63,6 +63,7 @@ class QuestionMixin:
         self.validate_question(p)
         with self.transaction():
             qid = self.insert_question(p)
+            self.log(user["id"], "QUESTION_CREATED", "question", qid)
         return {"question_id": qid, "created": True}
 
     def update_question(self, user, p, token):
@@ -93,4 +94,5 @@ class QuestionMixin:
                 self.db.execute("UPDATE questions SET correct_option_id=? WHERE id=?", (ids[question["correct_option_index"]], qid))
             if active is not None:
                 self.db.execute("UPDATE questions SET is_active=? WHERE id=?", (active, qid))
+            self.log(user["id"], "QUESTION_UPDATED", "question", qid)
         return {"question_id": qid, "updated": True}

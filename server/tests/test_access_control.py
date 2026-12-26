@@ -56,6 +56,8 @@ class AccessControlTests(unittest.TestCase):
 
         env = os.environ.copy()
         env["QUIZZHUB_DB_PATH"] = str(cls.db_path)
+        cls.log_path = Path(cls.temp_dir.name) / "server.log"
+        env["QUIZZHUB_LOG_PATH"] = str(cls.log_path)
         cls.server = subprocess.Popen(
             [str(SERVER_BINARY), str(cls.port)],
             cwd=SERVER_DIR,
@@ -340,6 +342,72 @@ class AccessControlTests(unittest.TestCase):
         submitted = self.send_request("SUBMIT_EXAM", {"room_id": room_id}, token=participant_token)
         self.assertEqual(submitted["type"], "OK")
         self.assertEqual(submitted["data"]["state"], "SUBMITTED")  # type: ignore[index]
+
+    def test_activity_logs_recorded_without_sensitive_secrets(self):
+        admin, admin_id = self.create_user_token("ADMIN")
+        host, host_id = self.create_user_token("HOST")
+        student, student_id = self.create_user_token("STUDENT")
+        outsider, outsider_id = self.create_user_token("STUDENT")
+        secret = "private-wrong-password"
+        self.assertEqual(self.send_request("LOGIN", {
+            "username": "unknown_user", "password": secret
+        })["error"]["code"], "UNAUTHORIZED")
+
+        def ok(kind, payload, token):
+            response = self.send_request(kind, payload, token=token)
+            self.assertEqual(response["type"], "OK", response)
+            return response["data"]
+
+        qid = ok("CREATE_QUESTION", sample_question("Log test question"), admin)["question_id"]
+        ok("UPDATE_QUESTION", {"id": qid, "is_active": 1}, admin)
+        room_id = ok("CREATE_ROOM", {
+            "name": "Audit room", "duration_seconds": 300,
+            "rules": [{"topic": "TCP Socket", "difficulty": "easy", "quantity": 1}],
+        }, host)["room_id"]
+        ok("JOIN_ROOM", {"room_id": room_id}, student)
+        auto_student, auto_id = self.create_user_token("STUDENT")
+        ok("JOIN_ROOM", {"room_id": room_id}, auto_student)
+        ok("START_ROOM", {"room_id": room_id}, host)
+        question = ok("GET_EXAM", {"room_id": room_id}, student)["questions"][0]
+        answer = {"room_id": room_id, "question_id": question["id"], "option_id": question["options"][0]["id"]}
+        self.assertEqual(self.send_request("SAVE_ANSWER", answer, token=outsider)["error"]["code"], "FORBIDDEN")
+        ok("SAVE_ANSWER", answer, student)
+        ok("SUBMIT_EXAM", {"room_id": room_id}, student)
+        ok("SUBMIT_EXAM", {"room_id": room_id}, student)
+        ok("END_ROOM", {"room_id": room_id}, host)
+        ok("LOGOUT", {}, student)
+
+        # Force a database failure with a sensitive exception message.
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+            db.execute("CREATE TRIGGER audit_test_failure BEFORE INSERT ON questions "
+                       "BEGIN SELECT RAISE(ABORT, 'private-error-marker'); END")
+            db.commit()
+        try:
+            failed = self.send_request("CREATE_QUESTION", sample_question("Fail audit"), token=admin)
+            self.assertEqual(failed["error"]["code"], "INTERNAL_ERROR")
+        finally:
+            with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+                db.execute("DROP TRIGGER audit_test_failure")
+                db.commit()
+
+        expected = {"REGISTER_SUCCESS", "LOGIN_SUCCESS", "LOGIN_FAILED", "ACCESS_DENIED",
+                    "QUESTION_CREATED", "QUESTION_UPDATED", "ROOM_CREATED", "ROOM_JOINED",
+                    "ROOM_STARTED", "ANSWER_SAVED", "EXAM_SUBMITTED", "EXAM_AUTO_SUBMITTED", "ROOM_ENDED",
+                    "LOGOUT", "SYSTEM_ERROR"}
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+            rows = db.execute("SELECT action, actor_id, entity_id, detail_json FROM activity_logs").fetchall()
+            self.assertTrue(expected <= {row[0] for row in rows})
+            self.assertTrue(any(row[:2] == ("ACCESS_DENIED", outsider_id) for row in rows))
+            self.assertEqual(sum(row[:3] == ("EXAM_SUBMITTED", student_id, str(room_id)) for row in rows), 1)
+            self.assertTrue(any(row[:3] == ("EXAM_AUTO_SUBMITTED", auto_id, str(room_id)) for row in rows))
+            hashes = [row[0] for row in db.execute("SELECT password_hash FROM users UNION SELECT token_hash FROM sessions")]
+        text = self.log_path.read_text(encoding="utf-8")
+        records = [json.loads(line) for line in text.splitlines()]
+        self.assertTrue(expected <= {record["action"] for record in records})
+        self.assertTrue(all(record["timestamp"] for record in records))
+        for value in [secret, "private-error-marker", "StrongPassword123", admin, host, student, outsider, *hashes]:
+            self.assertNotIn(value, text)
+            self.assertNotIn(value, str(rows))
 
 
 if __name__ == "__main__":
