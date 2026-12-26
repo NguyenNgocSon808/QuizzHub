@@ -27,6 +27,7 @@ class AuthMixin:
             )
         except sqlite3.IntegrityError:
             fail("CONFLICT", "Username already exists")
+        self.log(row.lastrowid, "REGISTER_SUCCESS", "user", row.lastrowid)
         return {"user": {"id": row.lastrowid, "username": username, "role": role}}
 
     def login(self, p: dict, peer_ip: str) -> dict:
@@ -42,6 +43,7 @@ class AuthMixin:
             (username,),
         )
         if not row or not verify_password(password, row["password_hash"]):
+            self.log(row["id"] if row else None, "LOGIN_FAILED", "user")
             fail("UNAUTHORIZED", "Invalid username or password")
         token = secrets.token_hex(32)
         hashed = hashlib.sha256(token.encode()).hexdigest()
@@ -51,6 +53,7 @@ class AuthMixin:
             (hashed, row["id"]),
         )
         expires = self.one("SELECT expires_at FROM sessions WHERE token_hash=?", (hashed,))[0]
+        self.log(row["id"], "LOGIN_SUCCESS", "session", row["id"])
         return {
             "token": token,
             "expires_at": expires,
@@ -63,9 +66,10 @@ class AuthMixin:
         }
 
     def logout(self, user: dict, p: dict, token: str) -> dict:
-        del user, p
+        del p
         self.db.execute(
             "UPDATE sessions SET revoked_at=CURRENT_TIMESTAMP WHERE token_hash=?",
             (hashlib.sha256(token.encode()).hexdigest(),),
         )
+        self.log(user["id"], "LOGOUT", "session", user["id"])
         return {"logged_out": True}

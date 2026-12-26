@@ -85,6 +85,7 @@ class RoomMixin:
                         rule["quantity"],
                     ),
                 )
+            self.log(user["id"], "ROOM_CREATED", "exam_room", room_id)
 
         return {
             "room_id": room_id,
@@ -128,6 +129,7 @@ class RoomMixin:
                 "SELECT COUNT(*) FROM room_participants WHERE room_id=?",
                 (room_id,),
             )[0]
+            self.log(user["id"], "ROOM_JOINED", "exam_room", room_id)
 
         return {
             "room_id": room_id,
@@ -227,6 +229,8 @@ class RoomMixin:
                 "UPDATE room_participants SET state='IN_PROGRESS' WHERE room_id=? AND state='JOINED'",
                 (room_id,),
             ).rowcount
+            self.log(user["id"], "ROOM_STARTED", "exam_room", room_id)
+
         return {
             "room_id": room_id,
             "status": "RUNNING",
@@ -311,6 +315,7 @@ class RoomMixin:
                 "updated_at=CURRENT_TIMESTAMP",
                 (room_id, user["id"], question_id, option_id),
             )
+            self.log(user["id"], "ANSWER_SAVED", "exam_room", room_id)
 
         return {"saved": True}
 
@@ -336,6 +341,8 @@ class RoomMixin:
                 user_id,
             ),
         )
+
+        self.log(user_id, "EXAM_AUTO_SUBMITTED" if auto else "EXAM_SUBMITTED", "exam_room", room_id)
 
     def submit_exam(self, user, p, token):
         room_id = require_int(p, "room_id")
@@ -378,6 +385,8 @@ class RoomMixin:
             "UPDATE exam_rooms SET status='ENDED', ended_at=CASE WHEN ended_at IS NULL OR ended_at>datetime('now') THEN datetime('now') ELSE ended_at END WHERE id=?",
             (room_id,),
         )
+
+        self.log(actor, "ROOM_ENDED", "exam_room", room_id)
 
     def end_room(self, user, p, token):
         room_id = require_int(p, "room_id")

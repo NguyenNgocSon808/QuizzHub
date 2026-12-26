@@ -40,3 +40,7 @@ Run from the repository root:
 - Configure `.env` using `.env.example`, then run `python scripts/turso_sync.py` to read questions from Turso into SQLite.
 
 Both commands accept `--db PATH` and preserve existing records. Questions matching content, topic and difficulty are skipped. Turso import reads the cloud only and does not synchronize accounts, rooms or attempts. The database used by the running server remains SQLite.
+
+## Activity logs
+
+T06 records registration, login/logout, access denials, question changes, room lifecycle, answer saves and exam submissions in activity_logs and server/logs/server.log (JSON lines with UTC timestamps). Set QUIZZHUB_LOG_PATH to choose a separate log file. System failures record the component and exception type; if SQLite is unavailable, file logging remains available. Request payloads, passwords and session tokens are excluded.

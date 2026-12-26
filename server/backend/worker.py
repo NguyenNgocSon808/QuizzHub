@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import struct
+import sqlite3
 import sys
 import threading
 from pathlib import Path
 import time
 
 from .app import Application
+from .activity_log import log_system_error
 from .common import SERVER
 from .database import init_db
 
@@ -45,8 +47,12 @@ def main() -> None:
     db_path = Path(
         os.environ.get("QUIZZHUB_DB_PATH") or SERVER / "data" / "exam.db"
     ).resolve()
-    initial = init_db(db_path)
-    initial.close()
+    try:
+        initial = init_db(db_path)
+        initial.close()
+    except (OSError, sqlite3.Error) as error:
+        log_system_error("startup", error)
+        raise SystemExit(1) from None
 
     def expiry_loop():
         while True:
@@ -55,7 +61,7 @@ def main() -> None:
                 timer_app = Application(init_db(db_path))
                 timer_app.expire()
             except Exception as error:
-                print(f"expiry error: {error}", file=sys.stderr)
+                log_system_error("expiry", error)
             finally:
                 if timer_app is not None:
                     timer_app.db.close()
@@ -74,6 +80,7 @@ def main() -> None:
         body = read_exact(source, size)
         if body is None:
             break
+        request = None
         try:
             incoming = json.loads(body)
             request = incoming.get("request")
@@ -84,11 +91,18 @@ def main() -> None:
             finally:
                 app.db.close()
         except (UnicodeDecodeError, ValueError, TypeError, AttributeError) as error:
-            print(f"IPC error: {type(error).__name__}", file=sys.stderr)
+            log_system_error("ipc", error)
             response = {
                 "type": "ERROR",
                 "request_id": None,
                 "error": {"code": "BAD_REQUEST", "message": "Invalid request JSON"},
+            }
+
+        except (OSError, sqlite3.Error) as error:
+            log_system_error("worker", error)
+            response = {
+                "type": "ERROR", "request_id": request.get("request_id") if isinstance(request, dict) else None,
+                "error": {"code": "INTERNAL_ERROR", "message": "Internal server error"},
             }
 
         encoded = json.dumps(
