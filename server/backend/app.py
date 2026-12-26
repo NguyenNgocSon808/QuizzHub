@@ -12,6 +12,7 @@ from .questions import QuestionMixin
 from .common import ApiError, fail
 from .activity_log import write_log
 from .rooms import RoomMixin
+from .practice import PracticeMixin
 
 PUBLIC_TYPES = frozenset({"PING", "REGISTER", "LOGIN"})
 
@@ -33,10 +34,13 @@ TYPES = {
     "SUBMIT_EXAM",
     "END_ROOM",
     "GET_ROOM_RESULTS",
+    "START_PRACTICE",
+    "SAVE_PRACTICE_ANSWER",
+    "SUBMIT_PRACTICE",
 }
 
 
-class Application(AuthMixin, QuestionMixin, RoomMixin):
+class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin):
     def __init__(self, db: sqlite3.Connection):
         self.db = db
         self._transaction_logs = None
@@ -79,11 +83,31 @@ class Application(AuthMixin, QuestionMixin, RoomMixin):
                 if expired:
                     self.finish_room(room["id"])
 
+        attempts = self.rows(
+            "SELECT id, user_id FROM practice_sessions "
+            "WHERE state='IN_PROGRESS' AND ended_at<=datetime('now')"
+        )
+
+        for attempt in attempts:
+            with self.transaction():
+                # Kiểm tra lại vì bài có thể vừa được nộp.
+                expired = self.one(
+                    "SELECT 1 FROM practice_sessions "
+                    "WHERE id=? AND state='IN_PROGRESS' "
+                    "AND ended_at<=datetime('now')",
+                    (attempt["id"],),
+                )
+                if expired:
+                    self.finish_practice(attempt["id"], attempt["user_id"])
+
     def log(self, actor, action, entity_type="user", entity_id="self", detail=None):
         detail = detail or {}
         record = {
-            "actor_id": actor, "action": action, "entity_type": entity_type,
-            "entity_id": str(entity_id), "detail": detail,
+            "actor_id": actor,
+            "action": action,
+            "entity_type": entity_type,
+            "entity_id": str(entity_id),
+            "detail": detail,
         }
         try:
             self.db.execute(
