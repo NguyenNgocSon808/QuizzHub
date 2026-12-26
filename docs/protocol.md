@@ -165,3 +165,11 @@ Mọi kiểm tra xác thực và phân quyền được thực thi bắt buộc 
 | `GET_ROOM_LOBBY` | Bắt buộc | Chỉ chủ phòng (`owner_id`) hoặc thí sinh đã tham gia phòng |
 | `START_ROOM`, `END_ROOM` | Bắt buộc | Chỉ đúng chủ phòng (`owner_id`); mọi tài khoản khác nhận `FORBIDDEN` |
 | `GET_EXAM`, `SAVE_ANSWER`, `SUBMIT_EXAM` | Bắt buộc | Chỉ thí sinh đã tham gia phòng (`room_participants`); kiểm tra tư cách trước khi trả lỗi trạng thái phòng |
+
+### GET_ROOM_RESULTS
+
+Requires a valid session and room membership. Payload: `{"room_id": 1}`.
+Owner and participants can read results only after the room is ENDED.
+The owner receives all participant scores, while participants receive only their own result and answer review.
+The response data contains room, scope, results, results_truncated, review_truncated and, for participants, review with snapshot choices and correct answers.
+Outsiders receive FORBIDDEN, and authorized users requesting results before ENDED receive CONFLICT.

@@ -409,6 +409,70 @@ class AccessControlTests(unittest.TestCase):
             self.assertNotIn(value, text)
             self.assertNotIn(value, str(rows))
 
+    def test_room_results_are_private_and_use_graded_snapshots(self):
+        host, _ = self.create_user_token("HOST")
+        admin, _ = self.create_user_token("ADMIN")
+        student, student_id = self.create_user_token("STUDENT")
+        other, other_id = self.create_user_token("STUDENT")
+        outsider, _ = self.create_user_token("ADMIN")
+
+        def ok(kind, payload, token):
+            response = self.send_request(kind, payload, token=token)
+            self.assertEqual(response["type"], "OK", response)
+            return response["data"]
+
+        question = sample_question("Results snapshot question")
+        question["topic"] = "Results test"
+        qid = ok("CREATE_QUESTION", question, admin)["question_id"]
+        room_id = ok("CREATE_ROOM", {
+            "name": "Results room", "duration_seconds": 300,
+            "rules": [{"topic": "Results test", "difficulty": "easy", "quantity": 1}],
+        }, host)["room_id"]
+        payload = {"room_id": room_id}
+        ok("JOIN_ROOM", payload, student)
+        ok("JOIN_ROOM", payload, other)
+        for token in (host, student):
+            self.assertEqual(self.send_request("GET_ROOM_RESULTS", payload, token=token)["error"]["code"], "CONFLICT")
+        self.assertEqual(self.send_request("GET_ROOM_RESULTS", payload, token=outsider)["error"]["code"], "FORBIDDEN")
+        ok("START_ROOM", payload, host)
+        exam_question = ok("GET_EXAM", payload, student)["questions"][0]
+        correct = exam_question["options"][0]["id"]
+        ok("SAVE_ANSWER", {**payload, "question_id": qid, "option_id": correct}, student)
+        submission = ok("SUBMIT_EXAM", payload, student)
+        self.assertEqual(submission["score"], 10.0)
+        self.assertEqual(self.send_request("GET_ROOM_RESULTS", payload, token=student)["error"]["code"], "CONFLICT")
+        ok("END_ROOM", payload, host)
+
+        # Editing question bank content after the exam cannot change the review.
+        changed = dict(question, content="Edited bank question", correct_option_index=1,
+                       options=["Changed A", "Changed B", "Changed C", "Changed D"])
+        ok("UPDATE_QUESTION", {"id": qid, "question": changed}, admin)
+
+        owner_result = ok("GET_ROOM_RESULTS", payload, host)
+        self.assertEqual(owner_result["scope"], "owner")
+        self.assertEqual([row["user_id"] for row in owner_result["results"]], [student_id, other_id])
+        self.assertNotIn("review", owner_result)
+        result = ok("GET_ROOM_RESULTS", payload, student)
+        self.assertEqual(result["scope"], "participant")
+        self.assertEqual(len(result["results"]), 1)
+        self.assertEqual(result["results"][0]["user_id"], student_id)
+        self.assertEqual(result["results"][0]["score"], submission["score"])
+        self.assertEqual(result["results"][0]["correct_count"], submission["correct_count"])
+        review = result["review"][0]
+        self.assertEqual(review["content"], question["content"])
+        self.assertEqual(review["correct_option_id"], correct)
+        self.assertEqual(review["selected_option_id"], correct)
+        self.assertEqual([item["content"] for item in review["options"]], question["options"])
+        self.assertTrue(review["is_correct"])
+
+        other_result = ok("GET_ROOM_RESULTS", payload, other)
+        self.assertEqual([row["user_id"] for row in other_result["results"]], [other_id])
+        self.assertEqual(other_result["results"][0]["state"], "AUTO_SUBMITTED")
+        self.assertIsNone(other_result["review"][0]["selected_option_id"])
+        self.assertFalse(other_result["review"][0]["is_correct"])
+        self.assertEqual(self.send_request("GET_ROOM_RESULTS", payload, token=outsider)["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.send_request("GET_ROOM_RESULTS", payload)["error"]["code"], "UNAUTHORIZED")
+
 
 if __name__ == "__main__":
     unittest.main()

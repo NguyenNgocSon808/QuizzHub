@@ -83,6 +83,15 @@ def test_tcp_api_service_runs_auth_in_worker_thread_and_tracks_session_token() -
                     },
                 )
 
+                results = _read_line(connection)
+                assert results["type"] == "GET_ROOM_RESULTS"
+                assert results["token"] == "a" * 64
+                assert results["payload"] == {"room_id": 7}
+                _send_json(connection, {
+                    "type": "OK", "request_id": results["request_id"],
+                    "data": {"scope": "participant", "results": []},
+                })
+
                 logout = _read_line(connection)
                 assert logout["type"] == "LOGOUT"
                 assert logout["token"] == "a" * 64
@@ -150,6 +159,10 @@ def test_tcp_api_service_runs_auth_in_worker_thread_and_tracks_session_token() -
         assert ok_id in succeeded
         assert service.authenticated
         assert service.token == "a" * 64
+
+        result_id = service.get_room_results(7)
+        wait_for(result_id)
+        assert succeeded[result_id]["data"]["scope"] == "participant"
 
         out_id = service.logout()
         wait_for(out_id)
