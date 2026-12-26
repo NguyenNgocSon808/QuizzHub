@@ -1,4 +1,5 @@
 """Length-prefixed stdin/stdout IPC worker for the QuizzHub C gateway."""
+
 from __future__ import annotations
 
 import json
@@ -7,6 +8,7 @@ import struct
 import sys
 import threading
 from pathlib import Path
+import time
 
 from .app import Application
 from .common import SERVER
@@ -33,16 +35,34 @@ def main() -> None:
         kernel = ctypes.windll.kernel32
         parent = kernel.OpenProcess(0x00100000, False, parent_pid)
         if parent:
+
             def watch_parent() -> None:
                 kernel.WaitForSingleObject(parent, 0xFFFFFFFF)
                 os._exit(0)
 
             threading.Thread(target=watch_parent, daemon=True).start()
 
-    db_path = Path(os.environ.get("QUIZZHUB_DB_PATH") or SERVER / "data" / "exam.db").resolve()
+    db_path = Path(
+        os.environ.get("QUIZZHUB_DB_PATH") or SERVER / "data" / "exam.db"
+    ).resolve()
     initial = init_db(db_path)
     initial.close()
 
+    def expiry_loop():
+        while True:
+            timer_app = None
+            try:
+                timer_app = Application(init_db(db_path))
+                timer_app.expire()
+            except Exception as error:
+                print(f"expiry error: {error}", file=sys.stderr)
+            finally:
+                if timer_app is not None:
+                    timer_app.db.close()
+
+            time.sleep(1)
+
+    threading.Thread(target=expiry_loop, daemon=True).start()
     source, target = sys.stdin.buffer, sys.stdout.buffer
     while True:
         header = read_exact(source, 4)
@@ -71,13 +91,18 @@ def main() -> None:
                 "error": {"code": "BAD_REQUEST", "message": "Invalid request JSON"},
             }
 
-        encoded = json.dumps(response, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        encoded = json.dumps(
+            response, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
         if len(encoded) + 1 > 8 * 1024 * 1024:
             encoded = json.dumps(
                 {
                     "type": "ERROR",
                     "request_id": response.get("request_id"),
-                    "error": {"code": "INTERNAL_ERROR", "message": "Response exceeds 8 MiB"},
+                    "error": {
+                        "code": "INTERNAL_ERROR",
+                        "message": "Response exceeds 8 MiB",
+                    },
                 }
             ).encode("utf-8")
         target.write(struct.pack(">I", len(encoded)) + encoded)

@@ -27,6 +27,8 @@ TYPES = {
     "START_ROOM",
     "GET_EXAM",
     "SAVE_ANSWER",
+    "SUBMIT_EXAM",
+    "END_ROOM",
 }
 
 
@@ -52,6 +54,24 @@ class Application(AuthMixin, QuestionMixin, RoomMixin):
             (room_id, user_id),
         )
         return dict(row) if row else None
+
+    def expire(self):
+        rooms = self.rows(
+            "SELECT id FROM exam_rooms "
+            "WHERE status='RUNNING' AND ended_at<=datetime('now')"
+        )
+
+        for room in rooms:
+            with self.transaction():
+                # Kiểm tra lại sau khi bắt đầu transaction.
+                expired = self.one(
+                    "SELECT 1 FROM exam_rooms "
+                    "WHERE id=? AND status='RUNNING' "
+                    "AND ended_at<=datetime('now')",
+                    (room["id"],),
+                )
+                if expired:
+                    self.finish_room(room["id"])
 
     @contextmanager
     def transaction(self):
