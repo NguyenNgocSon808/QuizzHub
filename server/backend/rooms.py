@@ -277,3 +277,48 @@ class RoomMixin:
             "remaining_seconds": remaining,
             "questions": self.exam_questions(room_id, user["id"]),
         }
+
+    def save_answer(self, user, p, token):
+        room_id, question_id, option_id = (
+            require_int(p, key) for key in ("room_id", "question_id", "option_id")
+        )
+
+        with self.transaction():
+            room = self.room(room_id)
+            participant = self.participant(room_id, user["id"])
+
+            if not participant:
+                fail("FORBIDDEN", "You are not a participant")
+
+            expired = self.one(
+                "SELECT ended_at <= datetime('now') FROM exam_rooms WHERE id=?",
+                (room_id,),
+            )[0]
+
+            if (
+                room["status"] != "RUNNING"
+                or expired
+                or participant["state"] != "IN_PROGRESS"
+            ):
+                fail("CONFLICT", "Exam is no longer active")
+
+            option_exists = self.one(
+                "SELECT 1 FROM room_question_options "
+                "WHERE room_id=? AND question_id=? AND option_id_snapshot=?",
+                (room_id, question_id, option_id),
+            )
+
+            if not option_exists:
+                fail("BAD_REQUEST", "Question or option is not in this exam")
+
+            self.db.execute(
+                "INSERT INTO attempt_answers"
+                "(room_id,user_id,question_id,selected_option_id) "
+                "VALUES(?,?,?,?) "
+                "ON CONFLICT(room_id,user_id,question_id) DO UPDATE SET "
+                "selected_option_id=excluded.selected_option_id,"
+                "updated_at=CURRENT_TIMESTAMP",
+                (room_id, user["id"], question_id, option_id),
+            )
+
+        return {"saved": True}
