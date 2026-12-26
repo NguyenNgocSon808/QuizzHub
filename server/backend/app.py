@@ -32,6 +32,7 @@ TYPES = {
     "SAVE_ANSWER",
     "SUBMIT_EXAM",
     "END_ROOM",
+    "GET_ROOM_RESULTS",
 }
 
 

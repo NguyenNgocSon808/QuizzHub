@@ -395,3 +395,59 @@ class RoomMixin:
             self.require_room_owner(room, user)
             self.finish_room(room_id, user["id"])
         return {"room_id": room_id, "status": "ENDED"}
+
+    def get_room_results(self, user, p, token):
+        room_id = require_int(p, "room_id")
+        room = self.room(room_id)
+        owner = self.require_room_member(room, user)
+        if room["status"] != "ENDED":
+            fail("CONFLICT", "Results are available only after the room has ended")
+
+        participant = self.participant(room_id, user["id"])
+        total = self.one(
+            "SELECT COUNT(*) FROM room_questions WHERE room_id=?", (room_id,)
+        )[0]
+        results = self.rows(
+            "SELECT p.user_id,u.username,p.state,p.submitted_at,p.correct_count,p.score "
+            "FROM room_participants p JOIN users u ON u.id=p.user_id WHERE p.room_id=? "
+            + ("" if owner else "AND p.user_id=? ")
+            + "ORDER BY p.score DESC,p.submitted_at ASC,p.user_id",
+            (room_id,) if owner else (room_id, user["id"]),
+        )
+        for result in results:
+            result["total"] = total
+            result["score"] = round(result["score"] or 0, 2)
+
+        data = {
+            "room": {"id": room_id, "name": room["name"], "status": "ENDED", "question_count": total},
+            "scope": "owner" if owner else "participant",
+            "results": results,
+            "results_truncated": False,
+            "review_truncated": False,
+        }
+        if participant:
+            review = self.rows(
+                "SELECT q.question_id,q.position,q.content_snapshot AS content,"
+                "q.correct_option_snapshot AS correct_option_id,a.selected_option_id "
+                "FROM room_questions q LEFT JOIN attempt_answers a "
+                "ON a.room_id=q.room_id AND a.question_id=q.question_id AND a.user_id=? "
+                "WHERE q.room_id=? ORDER BY q.position",
+                (user["id"], room_id),
+            )
+            for question in review:
+                question["is_correct"] = (
+                    question["selected_option_id"] is not None
+                    and question["selected_option_id"] == question["correct_option_id"]
+                )
+                question["options"] = self.rows(
+                    "SELECT option_id_snapshot AS id,position,label,content_snapshot AS content "
+                    "FROM room_question_options WHERE room_id=? AND question_id=? ORDER BY position",
+                    (room_id, question["question_id"]),
+                )
+                if not question["options"]:
+                    question["options"] = self.rows(
+                        "SELECT id,position,label,content FROM question_options WHERE question_id=? ORDER BY position",
+                        (question["question_id"],),
+                    )
+            data["review"] = review
+        return data

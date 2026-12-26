@@ -202,6 +202,9 @@ class TcpApiService(QObject, QuestionApiMixin):
     def end_room(self, room_id: int) -> str:
         return self.request("END_ROOM", {"room_id": room_id}, authenticated=True)
 
+    def get_room_results(self, room_id: int) -> str:
+        return self.request("GET_ROOM_RESULTS", {"room_id": room_id}, authenticated=True)
+
     @Slot(str, object)
     def _handle_response(self, request_id: str, raw_response: object) -> None:
         request_type = self._pending_types.pop(request_id, "")
