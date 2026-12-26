@@ -26,6 +26,7 @@ TYPES = {
     "GET_ROOM_LOBBY",
     "START_ROOM",
     "GET_EXAM",
+    "SAVE_ANSWER",
 }
 
 

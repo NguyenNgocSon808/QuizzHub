@@ -185,6 +185,17 @@ class TcpApiService(QObject, QuestionApiMixin):
     def get_exam(self, room_id: int) -> str:
         return self.request("GET_EXAM", {"room_id": room_id}, authenticated=True)
 
+    def save_answer(self, room_id: int, question_id: int, option_id: int) -> str:
+        return self.request(
+            "SAVE_ANSWER",
+            {
+                "room_id": room_id,
+                "question_id": question_id,
+                "option_id": option_id,
+            },
+            authenticated=True,
+        )
+
     @Slot(str, object)
     def _handle_response(self, request_id: str, raw_response: object) -> None:
         request_type = self._pending_types.pop(request_id, "")
