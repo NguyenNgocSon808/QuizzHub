@@ -285,6 +285,15 @@ wait_until(lambda: logs._request_id is None)
 assert logs.table.rowCount() == 1
 assert logs.table.item(0, 1).text() == "gui_admin"
 assert logs.table.item(0, 2).toolTip() == "LOGIN_SUCCESS"
+assert logs.date_from.isEnabled() and logs.date_to.isEnabled()
+logs.period.setCurrentIndex(logs.period.findData("all"))
+logs.date_from.setDate(logs.date_from.date().addDays(-1))
+assert logs.period.currentData() == "custom"
+logs.refresh()
+wait_until(lambda: logs._request_id is None)
+assert logs.table.rowCount() == 1
+logs.period.setCurrentIndex(logs.period.findData("today"))
+assert logs.date_from.date() == logs.date_to.date()
 logs.actor.setText("gui_student")
 logs.group.setCurrentIndex(logs.group.findData("security"))
 logs.action.setCurrentIndex(logs.action.findData("LOGIN_FAILED"))

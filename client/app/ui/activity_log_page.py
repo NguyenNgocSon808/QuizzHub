@@ -4,10 +4,11 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QLocale, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox, QDateEdit, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..services.tcp_api_service import TcpApiService
@@ -38,6 +39,17 @@ ACTIONS = {
     "CONNECTION_CLOSED": "Đóng kết nối",
 }
 
+ENTITY_LABELS = {
+    "user": "Tài khoản", "session": "Phiên đăng nhập", "exam_room": "Phòng thi",
+    "practice_session": "Luyện tập", "question": "Câu hỏi", "backend": "Backend",
+    "connection": "Kết nối",
+}
+
+DETAIL_LABELS = {
+    "count": "Số lượng", "component": "Thành phần", "error_type": "Loại lỗi",
+    "display_name_changed": "Đổi tên", "password_changed": "Đổi mật khẩu",
+}
+
 
 class ActivityLogPage(QWidget):
     PAGE_SIZE = 25
@@ -49,8 +61,20 @@ class ActivityLogPage(QWidget):
         self._offset = 0
         self._has_more = False
         self._filters: dict[str, str] = {}
+        self.setStyleSheet("""
+            QLabel#filterLabel { color: #334155; font-size: 12px; font-weight: 600; }
+            QDateEdit {
+                background: white; color: #0F172A; border: 1px solid #CBD5E1;
+                border-radius: 8px; padding: 7px 9px; min-height: 22px;
+            }
+            QDateEdit:focus { border-color: #2563EB; }
+            QDateEdit::drop-down { width: 28px; border: none; }
+            QTableWidget { alternate-background-color: #F8FAFC; }
+            QPushButton#secondary:disabled { color: #94A3B8; border-color: #E2E8F0; }
+        """)
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(12)
         title = QLabel("Nhật ký hoạt động")
         title.setObjectName("pageTitle")
         root.addWidget(title)
@@ -58,6 +82,9 @@ class ActivityLogPage(QWidget):
         panel = QFrame()
         panel.setObjectName("sectionCard")
         grid = QGridLayout(panel)
+        grid.setContentsMargins(16, 12, 16, 14)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
         self.actor = QLineEdit()
         self.actor.setPlaceholderText("Username hoặc tên hiển thị")
         self.actor.setClearButtonEnabled(True)
@@ -80,43 +107,51 @@ class ActivityLogPage(QWidget):
                             ("7 ngày gần đây", "week"), ("30 ngày gần đây", "month"),
                             ("Khoảng thời gian", "custom")):
             self.period.addItem(label, code)
+        for combo in (self.group, self.action, self.period):
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(8)
         today = self._today()
         self.date_from = QDateEdit(today.addDays(-6))
         self.date_to = QDateEdit(today)
         for field in (self.date_from, self.date_to):
+            field.setLocale(QLocale(QLocale.Vietnamese, QLocale.Vietnam))
             field.setCalendarPopup(True)
             field.setDisplayFormat("dd/MM/yyyy")
-            field.setEnabled(False)
+            field.setKeyboardTracking(False)
+            field.setToolTip("Chọn ngày trên lịch hoặc nhập trực tiếp để lọc khoảng thời gian.")
+            field.calendarWidget().setLocale(field.locale())
+            field.dateChanged.connect(self._custom_date_changed)
+            field.calendarWidget().clicked.connect(self._custom_date_changed)
+        self.period.setCurrentIndex(self.period.findData("week"))
         self.period.currentIndexChanged.connect(self._period_changed)
         self.actor.returnPressed.connect(self.refresh)
         self.target.returnPressed.connect(self.refresh)
 
-        grid.addWidget(QLabel("Người dùng"), 0, 0)
-        grid.addWidget(self.actor, 0, 1)
-        grid.addWidget(QLabel("Mã đối tượng"), 0, 2)
-        grid.addWidget(self.target, 0, 3)
-        grid.addWidget(QLabel("Nhóm sự kiện"), 1, 0)
-        grid.addWidget(self.group, 1, 1)
-        grid.addWidget(QLabel("Hành động"), 1, 2)
-        grid.addWidget(self.action, 1, 3)
-        grid.addWidget(QLabel("Thời gian (UTC)"), 2, 0)
-        grid.addWidget(self.period, 2, 1)
-        dates = QHBoxLayout()
-        dates.addWidget(self.date_from)
-        dates.addWidget(QLabel("Đến"))
-        dates.addWidget(self.date_to)
-        grid.addLayout(dates, 2, 2, 1, 2)
+        fields = (
+            ("Người dùng", self.actor, 0, 0), ("Nhóm sự kiện", self.group, 0, 1),
+            ("Hành động", self.action, 0, 2), ("Mã đối tượng", self.target, 0, 3),
+            ("Thời gian (UTC)", self.period, 2, 0),
+            ("Từ ngày", self.date_from, 2, 1), ("Đến ngày", self.date_to, 2, 2),
+        )
+        for label, field, row, column in fields:
+            heading = QLabel(label)
+            heading.setObjectName("filterLabel")
+            grid.addWidget(heading, row, column)
+            field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            field.setMinimumWidth(110)
+            grid.addWidget(field, row + 1, column)
         buttons = QHBoxLayout()
-        reset = SecondaryButton("Xóa bộ lọc")
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(6)
+        reset = SecondaryButton("Đặt lại")
         reset.clicked.connect(self._reset)
-        apply = PrimaryButton("Tìm kiếm / Làm mới")
+        apply = PrimaryButton("Áp dụng")
         apply.clicked.connect(self.refresh)
-        buttons.addStretch()
         buttons.addWidget(reset)
         buttons.addWidget(apply)
-        grid.addLayout(buttons, 3, 0, 1, 4)
-        grid.setColumnStretch(1, 1)
-        grid.setColumnStretch(3, 1)
+        grid.addLayout(buttons, 3, 3)
+        for column in range(4):
+            grid.setColumnStretch(column, 1)
         root.addWidget(panel)
 
         self.notice = QLabel("Nhật ký lưu trong SQLite · Thời gian UTC")
@@ -128,11 +163,15 @@ class ActivityLogPage(QWidget):
         ])
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
         self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(40)
+        self.table.setWordWrap(False)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
         header.setStretchLastSection(True)
-        for column, width in enumerate((150, 125, 165, 115, 80)):
+        for column, width in enumerate((150, 115, 165, 105, 65)):
             self.table.setColumnWidth(column, width)
         root.addWidget(self.table, 1)
 
@@ -156,16 +195,26 @@ class ActivityLogPage(QWidget):
         return QDate(today.year, today.month, today.day)
 
     def _period_changed(self):
-        custom = self.period.currentData() == "custom"
-        self.date_from.setEnabled(custom)
-        self.date_to.setEnabled(custom)
+        period = self.period.currentData()
+        if period not in ("today", "week", "month"):
+            return
+        today = self._today()
+        for field, value in ((self.date_from, today.addDays(-{"today": 0, "week": 6, "month": 29}[period])),
+                             (self.date_to, today)):
+            previously_blocked = field.blockSignals(True)
+            field.setDate(value)
+            field.blockSignals(previously_blocked)
+
+    def _custom_date_changed(self):
+        # Editing either date always selects the manual range, even after a preset.
+        self.period.setCurrentIndex(self.period.findData("custom"))
 
     def _reset(self):
         self.actor.clear()
         self.target.clear()
         self.group.setCurrentIndex(0)
         self.action.setCurrentIndex(0)
-        self.period.setCurrentIndex(0)
+        self.period.setCurrentIndex(self.period.findData("all"))
         self.refresh()
 
     def refresh(self):
@@ -219,19 +268,27 @@ class ActivityLogPage(QWidget):
         self.table.setRowCount(len(logs))
         for index, record in enumerate(logs):
             action = str(record.get("action", ""))
-            detail = str(record.get("detail_json") or "")
+            raw_detail = str(record.get("detail_json") or "")
+            detail = raw_detail
             try:
-                detail = json.dumps(json.loads(detail), ensure_ascii=False) if detail else ""
+                parsed = json.loads(raw_detail) if raw_detail else {}
+                if isinstance(parsed, dict):
+                    detail = " · ".join(
+                        f"{DETAIL_LABELS.get(key, key)}: " + ("Có" if value is True else "Không" if value is False else str(value))
+                        for key, value in parsed.items()
+                    )
             except ValueError:
                 pass
             cells = [str(record.get("created_at", "")), str(record.get("username") or "Hệ thống / khách"),
-                     ACTIONS.get(action, action), str(record.get("entity_type", "")),
-                     str(record.get("entity_id", "")), detail if detail != "{}" else ""]
+                     ACTIONS.get(action, action), ENTITY_LABELS.get(record.get("entity_type"), str(record.get("entity_type", ""))),
+                     str(record.get("entity_id", "")), detail]
             for column, value in enumerate(cells):
                 item = QTableWidgetItem(value)
-                item.setToolTip(action if column == 2 else value)
+                item.setToolTip(action if column == 2 else raw_detail if column == 5 else value)
                 if action in ("SYSTEM_ERROR", "ACCESS_DENIED", "LOGIN_FAILED", "LOGIN_RATE_LIMITED") and column == 2:
-                    item.setForeground(Qt.darkRed)
+                    item.setForeground(QColor("#B91C1C"))
+                elif column == 2 and action in ("REGISTER_SUCCESS", "LOGIN_SUCCESS", "EXAM_SUBMITTED", "PRACTICE_SUBMITTED"):
+                    item.setForeground(QColor("#15803D"))
                 self.table.setItem(index, column, item)
         self.previous.setEnabled(self._offset > 0)
         self.next.setEnabled(self._has_more)
