@@ -12,7 +12,9 @@ typedef SOCKET net_socket;
 #define BAD_SOCKET INVALID_SOCKET
 #define CLOSE_SOCKET closesocket
 #else
+#include <fcntl.h>
 #include <netdb.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -35,6 +37,42 @@ typedef struct {
     unsigned char *received;
     size_t used;
 } qh_client;
+
+static int connect_timed(net_socket fd, const struct addrinfo *address, int timeout_ms) {
+#ifdef _WIN32
+    u_long mode = 1;
+    if (ioctlsocket(fd, FIONBIO, &mode)) return -1;
+#else
+    int original = fcntl(fd, F_GETFL, 0);
+    if (original < 0 || fcntl(fd, F_SETFL, original | O_NONBLOCK)) return -1;
+#endif
+    int rc = connect(fd, address->ai_addr, (int)address->ai_addrlen);
+    if (rc != 0) {
+#ifdef _WIN32
+        if (WSAGetLastError() != WSAEWOULDBLOCK) return -1;
+#else
+        if (errno != EINPROGRESS) return -1;
+#endif
+        fd_set writable;
+        struct timeval timeout = {timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+        FD_ZERO(&writable);
+        FD_SET(fd, &writable);
+        if (select((int)fd + 1, NULL, &writable, NULL, &timeout) <= 0) return -1;
+        int error = 0;
+#ifdef _WIN32
+        int size = (int)sizeof(error);
+#else
+        socklen_t size = (socklen_t)sizeof(error);
+#endif
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (char *)&error, &size) || error) return -1;
+    }
+#ifdef _WIN32
+    mode = 0;
+    return ioctlsocket(fd, FIONBIO, &mode) ? -1 : 0;
+#else
+    return fcntl(fd, F_SETFL, original);
+#endif
+}
 
 EXPORT void *qh_open(const char *host, int port, int timeout_ms) {
     char port_text[8];
@@ -70,7 +108,7 @@ EXPORT void *qh_open(const char *host, int port, int timeout_ms) {
 #endif
         (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
         (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout, sizeof(timeout));
-        if (connect(fd, address->ai_addr, (int)address->ai_addrlen) == 0) break;
+        if (connect_timed(fd, address, timeout_ms) == 0) break;
         CLOSE_SOCKET(fd);
         fd = BAD_SOCKET;
     }

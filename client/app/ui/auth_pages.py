@@ -310,6 +310,7 @@ class LiveAuthPage(QWidget):
 class LiveDashboardPage(QWidget):
     """Overview shell displaying current TCP session and account logout."""
 
+    resume_exam = Signal(int)
     logged_out = Signal()
 
     def __init__(self, service: TcpApiService, user: LiveUser) -> None:
@@ -318,6 +319,7 @@ class LiveDashboardPage(QWidget):
         self.user = user
         self._pending_logout: str | None = None
         self._pending_stats: str | None = None
+        self._active_room_id: int = 0
 
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
@@ -335,6 +337,25 @@ class LiveDashboardPage(QWidget):
         copy.setWordWrap(True)
         hero_layout.addWidget(copy)
         root.addWidget(hero)
+
+        self.resume_card = QFrame()
+        self.resume_card.setObjectName("resumeCard")
+        self.resume_card.setStyleSheet(
+            "QFrame#resumeCard{background:#FEF3C7;border:1px solid #F59E0B;border-radius:12px;}"
+        )
+        resume_layout = QHBoxLayout(self.resume_card)
+        resume_layout.setContentsMargins(18, 14, 18, 14)
+        self.resume_label = QLabel()
+        self.resume_label.setWordWrap(True)
+        self.resume_label.setStyleSheet("color:#92400E;font-weight:600;")
+        resume_layout.addWidget(self.resume_label, 1)
+        self.resume_button = PrimaryButton("Tiếp tục làm bài")
+        self.resume_button.clicked.connect(
+            lambda: self._active_room_id > 0 and self.resume_exam.emit(self._active_room_id)
+        )
+        resume_layout.addWidget(self.resume_button)
+        self.resume_card.hide()
+        root.addWidget(self.resume_card)
 
         metrics = QHBoxLayout()
         self.metric_attempts = MetricCard("Bài hoàn thành", "0")
@@ -379,6 +400,28 @@ class LiveDashboardPage(QWidget):
     def refresh(self):
         self._pending_stats = self.service.get_my_stats()
         self.stats_notice.setText("Đang tải thống kê...")
+
+    def set_active_exam(self, exam: dict[str, Any] | None) -> None:
+        if not isinstance(exam, dict) or not isinstance(exam.get("room_id"), int):
+            self._active_room_id = 0
+            self.resume_card.hide()
+            return
+        self._active_room_id = exam["room_id"]
+        name = str(exam.get("room_name") or f"Phòng #{self._active_room_id}")
+        saved_count = (
+            len(exam.get("saved_answers") or [])
+            if isinstance(exam.get("saved_answers"), list)
+            else 0
+        )
+        total_count = (
+            len(exam.get("questions") or [])
+            if isinstance(exam.get("questions"), list)
+            else 0
+        )
+        self.resume_label.setText(
+            f'Bạn đang có bài thi chưa nộp: "{name}" (đã lưu {saved_count}/{total_count} câu).'
+        )
+        self.resume_card.show()
 
     def set_display_name(self, name: str) -> None:
         clean = name.strip() or self.user.username

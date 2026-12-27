@@ -159,7 +159,7 @@ Mọi kiểm tra xác thực và phân quyền được thực thi bắt buộc 
 | Request | Yêu cầu token | Chính sách quyền |
 |---|---|---|
 | `PING`, `REGISTER`, `LOGIN` | Không | Công khai |
-| `LOGOUT`, `LIST_ROOMS`, `JOIN_ROOM` | Bắt buộc | Mọi tài khoản đã đăng nhập hợp lệ |
+| `LOGOUT`, `LIST_ROOMS`, `JOIN_ROOM`, `GET_MY_ACTIVE_EXAM` | Bắt buộc | Mọi tài khoản đã đăng nhập hợp lệ (chỉ đọc dữ liệu của chính phiên đó) |
 | `LIST_QUESTIONS`, `CREATE_QUESTION`, `UPDATE_QUESTION` | Bắt buộc | Chỉ vai trò `ADMIN` (`STUDENT`/`HOST` nhận `FORBIDDEN`) |
 | `CREATE_ROOM` | Bắt buộc | Chỉ vai trò `HOST` hoặc `ADMIN` (`STUDENT` nhận `FORBIDDEN`) |
 | `GET_ROOM_LOBBY` | Bắt buộc | Chỉ chủ phòng (`owner_id`) hoặc thí sinh đã tham gia phòng |
@@ -198,3 +198,61 @@ Event types: EVENT_PARTICIPANT_JOINED, EVENT_ROOM_STARTED, EVENT_EXAM_AUTO_SUBMI
 Each data object includes room_id. Clients distinguish events from responses using type/request_id and refresh the matching room. Events are not replayed after disconnect.
 
 Internal IPC: the gateway adds connection_id and internal to the request envelope. Worker replies use a 4-byte total length, then 4-byte response length + response JSON, followed by zero or more 4-byte connection ID + 4-byte event length + NDJSON event. Internal __POLL_EVENTS and __CONNECTION_CLOSED are unavailable to public TCP callers.
+
+---
+
+### `GET_MY_ACTIVE_EXAM`
+
+Trả về bài thi phòng gần nhất mà tài khoản hiện tại đang làm dở (`room_participants.state = 'IN_PROGRESS'`, `exam_rooms.status = 'RUNNING'` và `ended_at > datetime('now')`), phục vụ khôi phục phiên sau khi mất kết nối hoặc mở lại ứng dụng. Yêu cầu `token` hợp lệ.
+
+Request:
+
+```json
+{"type":"GET_MY_ACTIVE_EXAM","request_id":"resume-001","token":"<64-hex-token>","payload":{}}
+```
+
+Response (`OK`) khi không có bài thi đang dở:
+
+```json
+{"type":"OK","request_id":"resume-001","data":{"active_exam":null}}
+```
+
+Response (`OK`) khi có bài thi đang dở:
+
+```json
+{
+  "type": "OK",
+  "request_id": "resume-001",
+  "data": {
+    "active_exam": {
+      "room_id": 1,
+      "room_name": "Kiem tra TCP",
+      "started_at": "2026-12-27 10:00:00",
+      "ended_at": "2026-12-27 10:15:00",
+      "duration_seconds": 900,
+      "remaining_seconds": 642,
+      "state": "IN_PROGRESS",
+      "questions": [
+        {
+          "question_id": 10,
+          "position": 1,
+          "content": "...",
+          "options": [{"id": 101, "position": 1, "label": "A", "content": "..."}]
+        }
+      ],
+      "saved_answers": [{"question_id": 10, "selected_option_id": 101}]
+    }
+  }
+}
+```
+
+Đáp án đúng (`correct_option_id`, `correct_option_snapshot`) tuyệt đối không được trả về trong `GET_MY_ACTIVE_EXAM`.
+
+## Bảo mật đăng nhập, timeout và khôi phục kết nối
+
+- **Giới hạn đăng nhập sai (Rate limit)**: Backend theo dõi số lần `LOGIN` sai trong cửa sổ 60 giây trên mỗi `username` (tối đa **5 lần**) và mỗi IP nguồn (tối đa **20 lần**). Khi vượt ngưỡng, server ghi log `LOGIN_RATE_LIMITED` vào `activity_logs` và trả `UNAUTHORIZED` (`"Too many failed login attempts. Try again later"`). Khi đăng nhập thành công, bộ đếm của `username` tương ứng được xóa.
+- **Idle timeout ở C gateway**: Mỗi kết nối TCP áp dụng `SO_RCVTIMEO` mặc định **300 giây** (có thể cấu hình qua biến môi trường `QUIZZHUB_IDLE_TIMEOUT_SEC` trong khoảng `1..86400`). Kết nối nhàn rỗi quá ngưỡng sẽ được đóng để giải phóng tài nguyên luồng.
+- **Phục hồi worker IPC**: Nếu Python worker không khởi động được hoặc thoát bất thường, C gateway trả lỗi `INTERNAL_ERROR` có kiểm soát cho request bị ảnh hưởng và tự khởi động lại worker cho các request tiếp theo.
+- **Timeout kết nối & heartbeat ở client**: Thư viện C client sử dụng non-blocking `connect` kèm `select` (`connect_timed`). Worker nền của GUI gửi heartbeat `PING` kèm token mỗi **60 giây** khi kết nối đang mở để giữ phiên dưới ngưỡng idle timeout 300 giây.
+- **Chính sách tự động reconnect an toàn**: Khi socket tái sử dụng bị ngắt bởi server, `NetworkClient` đóng socket cũ và chỉ thử mở kết nối mới tối đa **1 lần** cho lỗi gửi (`send failed`) hoặc các request idempotent (`PING`, `LOGIN`, `LOGOUT`, `GET_*`, `LIST_*`, `SAVE_ANSWER`, `SUBMIT_EXAM`, `SAVE_PRACTICE_ANSWER`, `SUBMIT_PRACTICE`). Client **không** tự động gửi lại các thao tác có tác dụng phụ (như `CREATE_ROOM`, `CREATE_QUESTION`, `IMPORT_QUESTIONS`, `REGISTER`, `START_PRACTICE`) khi lỗi xảy ra ở chiều nhận.
+- **Phạm vi truyền tải**: Giao thức sử dụng TCP plaintext phục vụ mô hình bài tập và mạng LAN tin cậy, chưa triển khai TLS.

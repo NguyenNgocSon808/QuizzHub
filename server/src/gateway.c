@@ -296,6 +296,7 @@ static int exchange(const char *request, size_t length, const char *peer_ip, uin
         if (send_client(reply_to, *response, *response_length)) ok = -2;
         free(*response); *response = NULL;
     }
+    if (ok == -1) { stop_child(); (void)start_child(); }
     pthread_mutex_unlock(&ipc_mutex);
     free(body);
     return ok;
@@ -308,11 +309,25 @@ static void *serve_client(void *arg) {
     char chunk[4096];
     if (!line) goto done;
 #ifdef _WIN32
+    DWORD timeout_ms = 300000U;
     DWORD send_timeout_ms = 2000U;
     (void)setsockopt(client->fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&send_timeout_ms, sizeof(send_timeout_ms));
+    const char *idle_text = getenv("QUIZZHUB_IDLE_TIMEOUT_SEC");
+    if (idle_text) {
+        long value = strtol(idle_text, NULL, 10);
+        if (value >= 1 && value <= 86400) timeout_ms = (DWORD)value * 1000U;
+    }
+    (void)setsockopt(client->fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
 #else
+    struct timeval timeout = {300, 0};
     struct timeval send_timeout = {2, 0};
     (void)setsockopt(client->fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout, sizeof(send_timeout));
+    const char *idle_text = getenv("QUIZZHUB_IDLE_TIMEOUT_SEC");
+    if (idle_text) {
+        long value = strtol(idle_text, NULL, 10);
+        if (value >= 1 && value <= 86400) timeout.tv_sec = value;
+    }
+    (void)setsockopt(client->fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 #endif
     while (running) {
         int n = recv(client->fd, chunk, sizeof(chunk), 0);

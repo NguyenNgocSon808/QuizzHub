@@ -279,6 +279,50 @@ class RoomMixin:
             "questions": self.exam_questions(room_id, user["id"]),
         }
 
+    def get_my_active_exam(self, user, p, token):
+        del p, token
+        row = self.one(
+            "SELECT r.* FROM exam_rooms r "
+            "JOIN room_participants p ON p.room_id=r.id "
+            "WHERE p.user_id=? AND p.state='IN_PROGRESS' "
+            "AND r.status='RUNNING' AND r.ended_at>datetime('now') "
+            "ORDER BY r.id DESC LIMIT 1",
+            (user["id"],),
+        )
+        if row is None:
+            return {"active_exam": None}
+        room = dict(row)
+        remaining = max(
+            0,
+            self.one(
+                "SELECT CAST(strftime('%s',ended_at)-strftime('%s','now') AS INTEGER) "
+                "FROM exam_rooms WHERE id=?",
+                (room["id"],),
+            )[0],
+        )
+        questions = self.exam_questions(room["id"], user["id"])
+        for q in questions:
+            q["question_id"] = q.pop("id")
+            q.pop("selected_option_id", None)
+        answers = self.rows(
+            "SELECT question_id,selected_option_id FROM attempt_answers "
+            "WHERE room_id=? AND user_id=?",
+            (room["id"], user["id"]),
+        )
+        return {
+            "active_exam": {
+                "room_id": room["id"],
+                "room_name": room["name"],
+                "started_at": room["started_at"],
+                "ended_at": room["ended_at"],
+                "duration_seconds": room["duration_seconds"],
+                "remaining_seconds": remaining,
+                "state": "IN_PROGRESS",
+                "questions": questions,
+                "saved_answers": answers,
+            }
+        }
+
     def save_answer(self, user, p, token):
         room_id, question_id, option_id = (
             require_int(p, key) for key in ("room_id", "question_id", "option_id")

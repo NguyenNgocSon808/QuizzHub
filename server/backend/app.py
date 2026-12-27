@@ -33,6 +33,7 @@ TYPES = {
     "GET_EXAM",
     "SAVE_ANSWER",
     "SUBMIT_EXAM",
+    "GET_MY_ACTIVE_EXAM",
     "END_ROOM",
     "GET_ROOM_RESULTS",
     "START_PRACTICE",
@@ -50,6 +51,7 @@ TYPES = {
 class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin, HistoryMixin):
     def __init__(self, db: sqlite3.Connection, event_sink=None):
         self.db = db
+        self.failures: dict[str, tuple[int, float]] = {}
         self._transaction_logs = None
         self._denied = []
         self.event_sink = event_sink
