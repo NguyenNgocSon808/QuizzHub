@@ -357,6 +357,9 @@ with TemporaryDirectory() as csv_tmp:
     try:
         bank._export_csv()
         wait_until(lambda: bank._export_path is None and Path(csv_path).exists())
+        with Path(csv_path).open(encoding="utf-8-sig") as csv_file:
+            assert csv_file.readline().strip() == "sep=;"
+            assert len(csv_file.readline().strip().split(";")) == 10
         exported = bank._csv_question_rows(csv_path)
         assert len(exported) == 1
         assert exported[0]["correct_option_index"] == 1
