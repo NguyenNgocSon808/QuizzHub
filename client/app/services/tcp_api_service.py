@@ -254,6 +254,35 @@ class TcpApiService(QObject, QuestionApiMixin):
     def get_my_stats(self) -> str:
         return self.request("GET_MY_STATS", {}, authenticated=True)
 
+    def get_my_profile(self) -> str:
+        return self.request("GET_MY_PROFILE", {}, authenticated=True)
+
+    def update_my_profile(
+        self,
+        *,
+        display_name: str | None = None,
+        current_password: str | None = None,
+        new_password: str | None = None,
+    ) -> str:
+        payload: dict[str, Any] = {}
+        if display_name is not None:
+            payload["display_name"] = display_name
+        if current_password is not None:
+            payload["current_password"] = current_password
+        if new_password is not None:
+            payload["new_password"] = new_password
+        return self.request("UPDATE_MY_PROFILE", payload, authenticated=True)
+
+    def import_questions(self, questions: list[dict[str, Any]]) -> str:
+        return self.request("IMPORT_QUESTIONS", {"questions": questions}, authenticated=True)
+
+    def get_leaderboard(self, room_id: int, *, limit: int = 20, offset: int = 0) -> str:
+        return self.request(
+            "GET_LEADERBOARD",
+            {"room_id": room_id, "limit": limit, "offset": offset},
+            authenticated=True,
+        )
+
     @Slot(str, object)
     def _handle_response(self, request_id: str, raw_response: object) -> None:
         request_type = self._pending_types.pop(request_id, "")

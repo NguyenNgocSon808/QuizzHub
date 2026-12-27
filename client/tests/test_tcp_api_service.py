@@ -342,6 +342,44 @@ assert history._stats["accuracy_percent"] == 100
 assert list(history.score_chart.figure.axes[0].lines[0].get_ydata()) == [10.0]
 assert history.topic_chart.figure.axes[0].patches[0].get_height() == 100
 history.close()
+
+# CSV export/import and profile page use the same live service session.
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from PySide6.QtWidgets import QFileDialog
+from client.app.ui.profile_page import LiveProfilePage
+with TemporaryDirectory() as csv_tmp:
+    csv_path = str(Path(csv_tmp) / "questions.csv")
+    original_save = QFileDialog.getSaveFileName
+    original_open = QFileDialog.getOpenFileName
+    QFileDialog.getSaveFileName = lambda *args, **kwargs: (csv_path, "")
+    QFileDialog.getOpenFileName = lambda *args, **kwargs: (csv_path, "")
+    try:
+        bank._export_csv()
+        wait_until(lambda: bank._export_path is None and Path(csv_path).exists())
+        exported = bank._csv_question_rows(csv_path)
+        assert len(exported) == 1
+        assert exported[0]["correct_option_index"] == 1
+        assert exported[0]["is_active"] == 1
+        bank._import_csv_file()
+        wait_until(lambda: not bank._pending and bank.table.rowCount() == 2)
+    finally:
+        QFileDialog.getSaveFileName = original_save
+        QFileDialog.getOpenFileName = original_open
+
+profile = LiveProfilePage(service, window.user)
+profile.refresh()
+wait_until(lambda: not profile._pending)
+profile.display_name.setText("Updated Admin")
+profile.current_password.setText("AdminPass123")
+profile.new_password.setText("AdminNewPass123")
+profile._save()
+wait_until(lambda: not profile._pending)
+assert profile.display_name.text() == "Updated Admin"
+assert profile.current_password.text() == ""
+assert profile.new_password.text() == ""
+assert request_data(service.get_my_profile())["user"]["display_name"] == "Updated Admin"
+profile.close()
 window.dashboard._logout()
 wait_until(lambda: window.user is None and not service.authenticated)
 window.close()

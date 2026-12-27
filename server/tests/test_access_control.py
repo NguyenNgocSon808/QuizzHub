@@ -526,6 +526,59 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(self.send_request("GET_MY_HISTORY", {}, token=None)["error"]["code"], "UNAUTHORIZED")
         self.assertEqual(self.send_request("GET_MY_HISTORY", {"limit": 0}, token=student)["error"]["code"], "BAD_REQUEST")
 
+    def test_csv_profile_and_leaderboard(self):
+        admin, _ = self.create_user_token("ADMIN")
+        host, _ = self.create_user_token("HOST")
+        student, student_id = self.create_user_token("STUDENT")
+        other, other_id = self.create_user_token("STUDENT")
+        def ok(kind, payload, token):
+            response = self.send_request(kind, payload, token=token)
+            self.assertEqual(response["type"], "OK", response)
+            return response["data"]
+
+        question = sample_question("Imported question")
+        question["topic"] = "CSV test"
+        invalid = dict(question, correct_option_index=9)
+        self.assertEqual(self.send_request("IMPORT_QUESTIONS", {"questions": [question, invalid]}, token=admin)["error"]["code"], "BAD_REQUEST")
+        self.assertEqual(ok("LIST_QUESTIONS", {"topic": "CSV test"}, admin)["questions"], [])
+        self.assertEqual(self.send_request("IMPORT_QUESTIONS", {"questions": [question]}, token=student)["error"]["code"], "FORBIDDEN")
+        inactive = dict(question, content="Inactive imported question", is_active=0)
+        self.assertEqual(ok("IMPORT_QUESTIONS", {"questions": [question, inactive]}, admin)["imported"], 2)
+        rows = ok("LIST_QUESTIONS", {"topic": "CSV test"}, admin)["questions"]
+        self.assertEqual([row["is_active"] for row in rows], [0, 1])
+        qid = rows[1]["id"]
+
+        self.assertEqual(self.send_request("UPDATE_MY_PROFILE", {"display_name": "No change", "current_password": "bad", "new_password": "NewPass123"}, token=student)["error"]["code"], "UNAUTHORIZED")
+        profile = ok("GET_MY_PROFILE", {}, student)["user"]
+        self.assertNotEqual(profile["display_name"], "No change")
+        updated = ok("UPDATE_MY_PROFILE", {"display_name": "New Name", "current_password": "StrongPassword123", "new_password": "NewPass123"}, student)["user"]
+        self.assertEqual(updated["display_name"], "New Name")
+        self.assertNotIn("password_hash", updated)
+        self.assertEqual(ok("GET_MY_PROFILE", {}, student)["user"]["display_name"], "New Name")
+        self.assertEqual(self.send_request("LOGIN", {"username": profile["username"], "password": "StrongPassword123"})["error"]["code"], "UNAUTHORIZED")
+        self.assertEqual(ok("LOGIN", {"username": profile["username"], "password": "NewPass123"}, None)["user"]["id"], student_id)
+
+        room_id = ok("CREATE_ROOM", {"name": "Leaderboard room", "duration_seconds": 300,
+            "rules": [{"topic": "CSV test", "difficulty": "easy", "quantity": 1}]}, host)["room_id"]
+        payload = {"room_id": room_id}
+        self.assertEqual(self.send_request("GET_LEADERBOARD", payload, token=admin)["error"]["code"], "CONFLICT")
+        ok("JOIN_ROOM", payload, student)
+        ok("JOIN_ROOM", payload, other)
+        ok("START_ROOM", payload, host)
+        question = ok("GET_EXAM", payload, student)["questions"][0]
+        ok("SAVE_ANSWER", {**payload, "question_id": qid, "option_id": question["options"][0]["id"]}, student)
+        ok("SUBMIT_EXAM", payload, student)
+        ok("END_ROOM", payload, host)
+        first = ok("GET_LEADERBOARD", {**payload, "limit": 1}, admin)
+        second = ok("GET_LEADERBOARD", {**payload, "limit": 1, "offset": 1}, admin)
+        self.assertTrue(first["has_more"])
+        self.assertFalse(second["has_more"])
+        self.assertEqual((first["entries"][0]["rank"], first["entries"][0]["user_id"]), (1, student_id))
+        self.assertEqual((second["entries"][0]["rank"], second["entries"][0]["user_id"]), (2, other_id))
+        self.assertEqual(self.send_request("GET_ROOM_RESULTS", payload, token=admin)["error"]["code"], "FORBIDDEN")
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+            self.assertTrue(db.execute("SELECT 1 FROM activity_logs WHERE action='QUESTIONS_IMPORTED'").fetchone())
+
 
 if __name__ == "__main__":
     unittest.main()

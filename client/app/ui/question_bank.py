@@ -1,16 +1,18 @@
 """Question bank widgets, ready to mount in the desktop shell."""
 from __future__ import annotations
 
+import csv
+from pathlib import Path
 from typing import Any
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox,
     QTableWidget, QTableWidgetItem, QTextEdit, QToolButton,
     QVBoxLayout, QWidget,
 )
 
-from .widgets import PrimaryButton, SecondaryButton
+from .widgets import PrimaryButton, SecondaryButton, show_toast
 
 
 def _response_data(response: object) -> dict[str, Any]:
@@ -103,6 +105,10 @@ class QuestionBankPage(QWidget):
         self.offset = 0
         self._pending: dict[str, str] = {}
         self._has_more = False
+        self._export_path: Path | None = None
+        self._export_rows: list[dict[str, Any]] = []
+        self._export_offset = 0
+        self._export_filters = {}
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(12)
@@ -118,6 +124,12 @@ class QuestionBankPage(QWidget):
         add = PrimaryButton("＋ Thêm câu hỏi")
         add.clicked.connect(self._add)
         header.addWidget(add)
+        import_csv_button = SecondaryButton("Nhập CSV")
+        import_csv_button.clicked.connect(self._import_csv_file)
+        header.addWidget(import_csv_button)
+        self.export_csv_button = SecondaryButton("Xuất CSV")
+        self.export_csv_button.clicked.connect(self._export_csv)
+        header.addWidget(self.export_csv_button)
         root.addLayout(header)
 
         filters = QFrame()
@@ -232,6 +244,140 @@ class QuestionBankPage(QWidget):
         self._pending[request_id] = action
         self.notice.setText("Đang cập nhật trạng thái…")
 
+    @staticmethod
+    def _csv_question_rows(file_name: str) -> list[dict[str, Any]]:
+        required = {
+            "content", "topic", "difficulty", "option_a", "option_b", "option_c", "option_d",
+            "correct_option_index",
+        }
+        with Path(file_name).open("r", encoding="utf-8-sig", newline="") as source:
+            reader = csv.DictReader(source)
+            if reader.fieldnames is None or not required.issubset(set(reader.fieldnames)):
+                raise ValueError("CSV cần các cột: " + ", ".join(sorted(required)))
+            questions: list[dict[str, Any]] = []
+            for line_number, row in enumerate(reader, start=2):
+                content = (row.get("content") or "").strip()
+                topic = (row.get("topic") or "").strip()
+                difficulty = (row.get("difficulty") or "").strip()
+                options = [(row.get(f"option_{letter}") or "").strip() for letter in "abcd"]
+                correct_raw = (row.get("correct_option_index") or "").strip().upper()
+                if correct_raw in {"A", "B", "C", "D"}:
+                    correct_index = "ABCD".index(correct_raw)
+                else:
+                    try:
+                        correct_index = int(correct_raw)
+                    except ValueError as error:
+                        raise ValueError(f"Dòng {line_number}: correct_option_index phải là 0-3 hoặc A-D.") from error
+                if not content or not topic or difficulty not in {"easy", "medium", "hard"} or not all(options):
+                    raise ValueError(
+                        f"Dòng {line_number}: content, topic, difficulty (easy/medium/hard) và 4 đáp án là bắt buộc."
+                    )
+                if correct_index not in range(4):
+                    raise ValueError(f"Dòng {line_number}: correct_option_index phải từ 0 đến 3.")
+                active_raw = (row.get("is_active") or "1").strip()
+                if active_raw not in ("0", "1"):
+                    raise ValueError(f"CSV row {line_number}: is_active must be 0 or 1")
+                questions.append({
+                    "content": content,
+                    "topic": topic,
+                    "difficulty": difficulty,
+                    "options": options,
+                    "correct_option_index": correct_index,
+                    "explanation": (row.get("explanation") or "").strip(),
+                    "is_active": int(active_raw),
+                })
+        if not questions:
+            raise ValueError("CSV không có câu hỏi nào.")
+        if len(questions) > 100:
+            raise ValueError("Mỗi lần import tối đa 100 dòng để đảm bảo transaction atomic.")
+        return questions
+
+    def _import_csv_file(self) -> None:
+        file_name, _ = QFileDialog.getOpenFileName(self, "Chọn file CSV câu hỏi", "", "CSV files (*.csv)")
+        if not file_name:
+            return
+        try:
+            questions = self._csv_question_rows(file_name)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "CSV không hợp lệ", str(error))
+            return
+        request_id = self.service.import_questions(questions)
+        self._pending[request_id] = "import_csv"
+        self.notice.setText(f"Đang import {len(questions)} câu hỏi từ CSV…")
+
+    def _export_csv(self) -> None:
+        file_name, _ = QFileDialog.getSaveFileName(
+            self, "Xuất ngân hàng câu hỏi", "questions.csv", "CSV files (*.csv)"
+        )
+        if not file_name:
+            return
+        output = Path(file_name)
+        if output.suffix.lower() != ".csv":
+            output = output.with_suffix(".csv")
+        self.export_csv_button.setEnabled(False)
+        self._export_filters = dict(
+            query=self.query.text().strip(), topic=self.topic.text().strip(),
+            difficulty=str(self.difficulty.currentData()),
+            include_inactive=self.include_inactive.isChecked(),
+        )
+        self._export_path = output
+        self._export_rows = []
+        self._export_offset = 0
+        self._request_export_page()
+
+    def _request_export_page(self) -> None:
+        request_id = self.service.list_questions(
+            **self._export_filters,
+            limit=20,
+            offset=self._export_offset,
+        )
+        self._pending[request_id] = "export"
+        self.notice.setText("Đang lấy dữ liệu để xuất CSV…")
+
+    def _write_export_csv(self) -> None:
+        if self._export_path is None:
+            return
+        fields = [
+            "content", "topic", "difficulty", "option_a", "option_b", "option_c", "option_d",
+            "correct_option_index", "explanation", "is_active",
+        ]
+        try:
+            with self._export_path.open("w", encoding="utf-8-sig", newline="") as destination:
+                writer = csv.DictWriter(destination, fieldnames=fields)
+                writer.writeheader()
+                for question in self._export_rows:
+                    raw_options = question.get("options")
+                    options = raw_options if isinstance(raw_options, list) else []
+                    option_contents = [
+                        str(option.get("content", "")) if isinstance(option, dict) else str(option)
+                        for option in options
+                    ]
+                    option_contents.extend([""] * (4 - len(option_contents)))
+                    writer.writerow({
+                        "content": question.get("content", ""),
+                        "topic": question.get("topic", ""),
+                        "difficulty": question.get("difficulty", ""),
+                        "option_a": option_contents[0],
+                        "option_b": option_contents[1],
+                        "option_c": option_contents[2],
+                        "option_d": option_contents[3],
+                        "correct_option_index": question.get("correct_option_index", 0),
+                        "explanation": question.get("explanation", ""),
+                        "is_active": 1 if question.get("is_active") else 0,
+                    })
+        except OSError as error:
+            self._reset_export()
+            QMessageBox.warning(self, "Không thể xuất CSV", str(error))
+            return
+        self.notice.setText(f"Đã xuất {len(self._export_rows)} câu hỏi vào {self._export_path.name}.")
+        show_toast(self, "Đã xuất CSV thành công.")
+        self._reset_export()
+
+    def _reset_export(self):
+        self._export_path = None
+        self._export_rows = []
+        self.export_csv_button.setEnabled(True)
+
     def _render(self) -> None:
         self.table.setRowCount(len(self.questions))
         for row, question in enumerate(self.questions):
@@ -280,7 +426,24 @@ class QuestionBankPage(QWidget):
             except ValueError as error:
                 self.notice.setText(str(error))
             return
+        if action == "export":
+            try:
+                data = _response_data(response)
+                raw_questions = data.get("questions")
+                if not isinstance(raw_questions, list) or not all(isinstance(item, dict) for item in raw_questions):
+                    raise ValueError("Server returned invalid question data")
+                self._export_rows.extend(raw_questions)
+                if bool(data.get("has_more")):
+                    self._export_offset += len(raw_questions)
+                    self._request_export_page()
+                else:
+                    self._write_export_csv()
+            except ValueError as error:
+                self._reset_export()
+                self.notice.setText(str(error))
+            return
         messages = {
+            "import_csv": "CSV imported successfully.",
             "create": "Đã tạo câu hỏi.",
             "update": "Đã cập nhật câu hỏi.",
             "disable": "Đã disable câu hỏi.",
@@ -291,6 +454,9 @@ class QuestionBankPage(QWidget):
         self.refresh()
 
     def _on_failure(self, request_id: str, message: str) -> None:
-        if self._pending.pop(request_id, None) is not None:
+        action = self._pending.pop(request_id, None)
+        if action == "export":
+            self._reset_export()
+        if action is not None:
             self.notice.setText(f"Không thể hoàn tất: {message}")
             QMessageBox.warning(self, "Yêu cầu thất bại", message)

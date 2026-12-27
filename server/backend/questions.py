@@ -1,6 +1,6 @@
 """Python business handlers for questions."""
 from __future__ import annotations
-from .common import fail, page, require_int
+from .common import ApiError, fail, page, require_int
 
 class QuestionMixin:
 
@@ -96,3 +96,24 @@ class QuestionMixin:
                 self.db.execute("UPDATE questions SET is_active=? WHERE id=?", (active, qid))
             self.log(user["id"], "QUESTION_UPDATED", "question", qid)
         return {"question_id": qid, "updated": True}
+
+    def import_questions(self, user, p, token):
+        self.admin(user)
+        items = p.get("questions")
+        if not isinstance(items, list) or not 1 <= len(items) <= 100:
+            fail("BAD_REQUEST", "questions must be a non-empty array of at most 100 questions")
+        for index, item in enumerate(items, start=1):
+            try:
+                self.validate_question(item)
+                active = item.get("is_active", 1)
+                if type(active) is not int or active not in (0, 1):
+                    fail("BAD_REQUEST", "is_active must be 0 or 1")
+            except ApiError as error:
+                fail(error.code, f"Question {index}: {error}")
+        with self.transaction():
+            for item in items:
+                qid = self.insert_question(item)
+                if item.get("is_active", 1) == 0:
+                    self.db.execute("UPDATE questions SET is_active=0 WHERE id=?", (qid,))
+            self.log(user["id"], "QUESTIONS_IMPORTED", "question", "batch", {"count": len(items)})
+        return {"imported": len(items)}
