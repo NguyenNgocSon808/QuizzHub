@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .common import fail, require_int
+from .common import fail, page, require_int
 
 
 class RoomMixin:
@@ -451,3 +451,17 @@ class RoomMixin:
                     )
             data["review"] = review
         return data
+
+    def get_leaderboard(self, user, p, token):
+        room_id = require_int(p, "room_id")
+        limit, offset = page(p)
+        room = self.room(room_id)
+        if room["status"] != "ENDED":
+            fail("CONFLICT", "Leaderboard is available only after the room has ended")
+        total = self.one("SELECT COUNT(*) FROM room_questions WHERE room_id=?", (room_id,))[0]
+        entries = self.rows("SELECT p.user_id,u.username,p.state,p.score,p.correct_count,p.submitted_at FROM room_participants p JOIN users u ON u.id=p.user_id WHERE p.room_id=? AND p.state IN ('SUBMITTED','AUTO_SUBMITTED') ORDER BY p.score DESC,p.submitted_at ASC,p.user_id ASC LIMIT ? OFFSET ?", (room_id, limit + 1, offset))
+        for rank, entry in enumerate(entries[:limit], offset + 1):
+            entry["rank"] = rank
+            entry["total"] = total
+            entry["score"] = round(entry["score"], 2)
+        return {"room_id": room_id, "room_name": room["name"], "entries": entries[:limit], "limit": limit, "offset": offset, "has_more": len(entries) > limit}

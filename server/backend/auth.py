@@ -73,3 +73,30 @@ class AuthMixin:
         )
         self.log(user["id"], "LOGOUT", "session", user["id"])
         return {"logged_out": True}
+
+    def get_my_profile(self, user, p, token):
+        return {"user": {**user, "display_name": user.get("display_name") or user["username"]}}
+
+    def update_my_profile(self, user, p, token):
+        name = p.get("display_name")
+        changing_password = "current_password" in p or "new_password" in p
+        if name is None and not changing_password:
+            fail("BAD_REQUEST", "At least one profile change is required")
+        if name is not None:
+            if not isinstance(name, str) or not name.strip() or len(name.strip().encode()) > 96:
+                fail("BAD_REQUEST", "display_name must contain 1 to 96 non-blank characters")
+            name = name.strip()
+        if changing_password:
+            current, new = p.get("current_password"), p.get("new_password")
+            if not isinstance(current, str) or not isinstance(new, str) or not 8 <= len(new.encode()) <= 128:
+                fail("BAD_REQUEST", "current_password and new_password are both required")
+            stored = self.one("SELECT password_hash FROM users WHERE id=?", (user["id"],))[0]
+            if not verify_password(current, stored):
+                fail("UNAUTHORIZED", "Current password is incorrect")
+        with self.transaction():
+            if name is not None:
+                self.db.execute("UPDATE users SET display_name=? WHERE id=?", (name, user["id"]))
+            if changing_password:
+                self.db.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new), user["id"]))
+            self.log(user["id"], "PROFILE_UPDATED", "user", user["id"], {"display_name_changed": name is not None, "password_changed": changing_password})
+        return {"user": {"id": user["id"], "username": user["username"], "display_name": name if name is not None else (user["display_name"] or user["username"]), "role": user["role"]}}
