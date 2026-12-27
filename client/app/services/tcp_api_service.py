@@ -15,11 +15,33 @@ class _TcpRequestWorker(QObject):
     """Owns the blocking C-backed NetworkClient inside a dedicated QThread."""
 
     response_received = Signal(str, object)
+    event_received = Signal(object)
     request_failed = Signal(str, str)
 
     def __init__(self, host: str, port: int, timeout: float) -> None:
         super().__init__()
         self._client = NetworkClient(host, port, timeout)
+        self._client.on_event = self.event_received.emit
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(100)
+        self._poll_timer.timeout.connect(self.poll_events)
+
+    @Slot()
+    def start_polling(self):
+        self._poll_timer.start()
+
+    @Slot()
+    def poll_events(self):
+        try:
+            for _ in range(32):
+                message = self._client.receive()
+                if message is None:
+                    break
+                if self._client.is_event(message):
+                    self.event_received.emit(message)
+        except NetworkClientError:
+            self._client.close()
+
 
     @Slot(str, int)
     def set_endpoint(self, host: str, port: int) -> None:
@@ -46,6 +68,7 @@ class _TcpRequestWorker(QObject):
 
     @Slot()
     def close(self) -> None:
+        self._poll_timer.stop()
         self._client.close()
 
 
@@ -57,6 +80,7 @@ class TcpApiService(QObject, QuestionApiMixin):
     """
 
     request_succeeded = Signal(str, object)
+    event_received = Signal(object)
     request_failed = Signal(str, str)
     _submit = Signal(str, str, object, object)
     _endpoint_changed = Signal(str, int)
@@ -75,9 +99,11 @@ class TcpApiService(QObject, QuestionApiMixin):
         self._worker.moveToThread(self._thread)
         self._submit.connect(self._worker.execute, Qt.QueuedConnection)
         self._endpoint_changed.connect(self._worker.set_endpoint, Qt.QueuedConnection)
-        self._shutdown.connect(self._worker.close, Qt.QueuedConnection)
+        self._shutdown.connect(self._worker.close, Qt.BlockingQueuedConnection)
         self._worker.response_received.connect(self._handle_response)
         self._worker.request_failed.connect(self._handle_transport_failure)
+        self._worker.event_received.connect(self.event_received)
+        self._thread.started.connect(self._worker.start_polling)
         self._thread.finished.connect(self._worker.deleteLater)
         self._thread.start()
 

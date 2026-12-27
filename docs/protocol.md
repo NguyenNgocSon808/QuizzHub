@@ -19,7 +19,7 @@
 ## Giao tiếp IPC nội bộ (C Gateway ↔ Python Worker)
 
 - C gateway khởi động `python3 -m backend.worker` (Linux) hoặc `python -m backend.worker` (Windows) làm tiến trình con qua `stdin`/`stdout` pipe.
-- Mỗi khung IPC có dạng: **4 byte độ dài big-endian (`uint32`) + payload JSON UTF-8**.
+- Request IPC: **4 byte big-endian (uint32) + JSON UTF-8**. Response IPC follows the packet format in TCP push events below.
 - Khung 4 byte chỉ dùng nội bộ giữa C gateway và Python worker, không xuất hiện trên đường truyền TCP.
 - Mọi phiên làm việc từ các luồng client được đồng bộ tuần tự qua `ipc_mutex` để đảm bảo thứ tự request/response trên pipe.
 
@@ -188,3 +188,13 @@ IMPORT_QUESTIONS (ADMIN) accepts {"questions": [...]} using the CREATE_QUESTION 
 CSV columns: content,topic,difficulty,option_a,option_b,option_c,option_d,correct_option_index,explanation,is_active. Import accepts A-D or 0-3; explanation and is_active are optional. Export uses UTF-8 BOM and the selected filters.
 GET_MY_PROFILE returns the current user without password hashes. UPDATE_MY_PROFILE accepts display_name and/or both current_password and new_password.
 GET_LEADERBOARD accepts room_id, limit, offset and is available to authenticated users after ENDED. Returns entries ordered by score descending, submission time ascending, user ID ascending, with rank and pagination.
+
+## TCP push events
+
+Events are NDJSON objects with type and data, without request_id.
+The gateway polls the worker queue every 200 ms and routes by connection ID.
+Only currently authorized owner/participant sessions receive room events, and events are queued after the database transaction commits.
+Event types: EVENT_PARTICIPANT_JOINED, EVENT_ROOM_STARTED, EVENT_EXAM_AUTO_SUBMITTED (affected participant only), EVENT_ROOM_ENDED.
+Each data object includes room_id. Clients distinguish events from responses using type/request_id and refresh the matching room. Events are not replayed after disconnect.
+
+Internal IPC: the gateway adds connection_id and internal to the request envelope. Worker replies use a 4-byte total length, then 4-byte response length + response JSON, followed by zero or more 4-byte connection ID + 4-byte event length + NDJSON event. Internal __POLL_EVENTS and __CONNECTION_CLOSED are unavailable to public TCP callers.

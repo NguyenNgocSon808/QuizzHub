@@ -149,6 +149,58 @@ EXPORT int qh_exchange(void *handle, const unsigned char *request, size_t reques
     }
 }
 
+EXPORT int qh_send(void *handle, const unsigned char *request, size_t size) {
+    qh_client *client = (qh_client *)handle;
+    size_t sent = 0;
+    if (!client || !request || size == 0 || size > MAX_REQUEST || request[size - 1] != '\n') return -1;
+    while (sent < size) {
+        int n = send(client->socket_fd, (const char *)request + sent, (int)(size - sent), SEND_FLAGS);
+#ifndef _WIN32
+        if (n < 0 && errno == EINTR) continue;
+#endif
+        if (n <= 0) return -2;
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+/* Receive one complete NDJSON line, including lines arriving while idle.
+ * Returns 1 on timeout and retains any partial line for the next call. */
+EXPORT int qh_receive(void *handle, unsigned char *output, size_t capacity,
+                      size_t *output_size, int timeout_ms) {
+    qh_client *client = (qh_client *)handle;
+    if (!client || !output || !output_size || timeout_ms < 0) return -1;
+    for (;;) {
+        unsigned char *newline = (unsigned char *)memchr(client->received, '\n', client->used);
+        if (newline) {
+            size_t count = (size_t)(newline - client->received);
+            if (count >= MAX_RESPONSE) return -3;
+            if (count > capacity) { *output_size = count; return -4; }
+            memcpy(output, client->received, count); *output_size = count;
+            memmove(client->received, newline + 1, client->used - count - 1U);
+            client->used -= count + 1U;
+            return 0;
+        }
+        if (client->used >= MAX_RESPONSE) return -3;
+        fd_set readable;
+        struct timeval timeout = {timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+        FD_ZERO(&readable); FD_SET(client->socket_fd, &readable);
+        int ready = select((int)client->socket_fd + 1, &readable, NULL, NULL, &timeout);
+        if (ready == 0) return 1;
+#ifndef _WIN32
+        if (ready < 0 && errno == EINTR) continue;
+#endif
+        if (ready < 0) return -2;
+        int n = recv(client->socket_fd, (char *)client->received + client->used,
+                     (int)((MAX_RESPONSE - client->used) > 65536U ? 65536U : (MAX_RESPONSE - client->used)), 0);
+#ifndef _WIN32
+        if (n < 0 && errno == EINTR) continue;
+#endif
+        if (n <= 0) return -2;
+        client->used += (size_t)n;
+        timeout_ms = 0;
+    }
+}
 EXPORT void qh_close(void *handle) {
     qh_client *client = (qh_client *)handle;
     if (!client) return;

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import queue
 import os
 import struct
 import sqlite3
@@ -54,11 +56,14 @@ def main() -> None:
         log_system_error("startup", error)
         raise SystemExit(1) from None
 
+    events = queue.SimpleQueue()
+    connections = {}
+
     def expiry_loop():
         while True:
             timer_app = None
             try:
-                timer_app = Application(init_db(db_path))
+                timer_app = Application(init_db(db_path), events.put)
                 timer_app.expire()
             except Exception as error:
                 log_system_error("expiry", error)
@@ -81,13 +86,52 @@ def main() -> None:
         if body is None:
             break
         request = None
+        pending = []
         try:
             incoming = json.loads(body)
             request = incoming.get("request")
             peer_ip = incoming.get("peer_ip", "")
-            app = Application(init_db(db_path))
+            app = Application(init_db(db_path), events.put)
             try:
-                response = app.handle_request(request, peer_ip)
+                cid = incoming.get("connection_id", 0)
+                internal = incoming.get("internal") is True
+                kind = request.get("type") if isinstance(request, dict) else None
+                if internal and kind == "__CONNECTION_CLOSED":
+                    connections.pop(cid, None)
+                    app.log(None, "CONNECTION_CLOSED", "connection", cid)
+                    response = {"type": "OK", "request_id": None, "data": {}}
+                elif internal and kind == "__POLL_EVENTS":
+                    response = {"type": "OK", "request_id": None, "data": {}}
+                    for _ in range(128):
+                        try:
+                            item = events.get_nowait()
+                        except queue.Empty:
+                            break
+                        message = json.dumps(item["event"], ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+                        for target_id, (uid, digest) in list(connections.items()):
+                            if not app.one("SELECT 1 FROM sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>datetime('now')", (digest,)):
+                                connections.pop(target_id, None)
+                            elif uid in item["recipients"]:
+                                pending.append((target_id, message))
+                else:
+                    if kind == "LOGIN":
+                        connections.pop(cid, None)
+                    token = request.get("token") if isinstance(request, dict) else None
+                    if isinstance(token, str):
+                        digest = hashlib.sha256(token.encode()).hexdigest()
+                        session = app.one("SELECT user_id FROM sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>datetime('now')", (digest,))
+                        if session:
+                            connections[cid] = (session[0], digest)
+                        else:
+                            connections.pop(cid, None)
+                    elif kind not in ("PING", "REGISTER", "LOGIN"):
+                        connections.pop(cid, None)
+                    response = app.handle_request(request, peer_ip)
+                    if response.get("type") == "OK" and kind == "LOGIN":
+                        data = response["data"]
+                        connections[cid] = (data["user"]["id"], hashlib.sha256(data["token"].encode()).hexdigest())
+                    elif response.get("type") == "OK" and kind == "LOGOUT":
+                        connections.pop(cid, None)
             finally:
                 app.db.close()
         except (UnicodeDecodeError, ValueError, TypeError, AttributeError) as error:
@@ -119,7 +163,14 @@ def main() -> None:
                     },
                 }
             ).encode("utf-8")
-        target.write(struct.pack(">I", len(encoded)) + encoded)
+        packet = bytearray(struct.pack(">I", len(encoded)) + encoded)
+        for cid, message in pending:
+            if len(packet) + 8 + len(message) > MAX_IPC:
+                log_system_error("event_delivery", ValueError())
+                break
+            packet.extend(struct.pack(">II", cid, len(message)))
+            packet.extend(message)
+        target.write(struct.pack(">I", len(packet)) + packet)
         target.flush()
 
 
