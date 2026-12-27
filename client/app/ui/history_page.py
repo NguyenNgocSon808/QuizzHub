@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from ..services.tcp_api_service import TcpApiService
+from ..user_messages import value_label
 from .auth_pages import _response_data
 from .widgets import ChartCanvas, MetricCard, SecondaryButton
 
@@ -131,8 +132,8 @@ class LiveHistoryPage(QWidget):
         self.table.setRowCount(len(self._history))
         for row, attempt in enumerate(self._history):
             cells = [
-                str(attempt.get("kind", "")), str(attempt.get("title", "")), str(attempt.get("topic") or "—"),
-                str(attempt.get("difficulty") or "—"),
+                value_label(attempt.get("kind")), str(attempt.get("title", "")), str(attempt.get("topic") or "—"),
+                value_label(attempt.get("difficulty")),
                 f"{_safe_int(attempt.get('correct_count'))}/{_safe_int(attempt.get('total'))}",
                 f"{_safe_float(attempt.get('score')):.2f}", str(attempt.get("completed_at", "")),
             ]
@@ -177,7 +178,7 @@ class LiveHistoryPage(QWidget):
             else:
                 raw_history = data.get("attempts")
                 if not isinstance(raw_history, list) or not all(isinstance(item, dict) for item in raw_history):
-                    raise ValueError("Server trả về lịch sử không hợp lệ.")
+                    raise ValueError("Dữ liệu lịch sử nhận được chưa hợp lệ. Vui lòng tải lại.")
                 self._history = raw_history
                 self._has_more = bool(data.get("has_more"))
             self._render()

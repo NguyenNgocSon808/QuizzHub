@@ -41,7 +41,7 @@ ACTIONS = {
 
 ENTITY_LABELS = {
     "user": "Tài khoản", "session": "Phiên đăng nhập", "exam_room": "Phòng thi",
-    "practice_session": "Luyện tập", "question": "Câu hỏi", "backend": "Backend",
+    "practice_session": "Luyện tập", "question": "Câu hỏi", "backend": "Hệ thống xử lý",
     "connection": "Kết nối",
 }
 
@@ -86,7 +86,7 @@ class ActivityLogPage(QWidget):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(6)
         self.actor = QLineEdit()
-        self.actor.setPlaceholderText("Username hoặc tên hiển thị")
+        self.actor.setPlaceholderText("Tên đăng nhập hoặc tên hiển thị")
         self.actor.setClearButtonEnabled(True)
         self.target = QLineEdit()
         self.target.setPlaceholderText("ID phòng, câu hỏi, phiên…")

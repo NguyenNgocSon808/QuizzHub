@@ -151,7 +151,7 @@ def test_tcp_api_service_runs_auth_in_worker_thread_and_tracks_session_token() -
 
         bad_id = service.login("son_gui", "WrongPass123")
         wait_for(bad_id)
-        assert "UNAUTHORIZED" in failed[bad_id]
+        assert failed[bad_id] == "Tên đăng nhập hoặc mật khẩu chưa đúng. Vui lòng kiểm tra lại."
         assert not service.authenticated
 
         ok_id = service.login("son_gui", "StrongPass123")
