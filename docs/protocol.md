@@ -185,7 +185,7 @@ Only submitted or auto-submitted exams and practice sessions are included. Topic
 ### IMPORT_QUESTIONS, GET_MY_PROFILE, UPDATE_MY_PROFILE, GET_LEADERBOARD
 
 IMPORT_QUESTIONS (ADMIN) accepts {"questions": [...]} using the CREATE_QUESTION fields plus optional is_active (0/1, default 1). The batch is atomic, at most 100 questions and within the 64 KiB request limit.
-CSV columns: content,topic,difficulty,option_a,option_b,option_c,option_d,correct_option_index,explanation,is_active. Import accepts A-D or 0-3; explanation and is_active are optional. Export uses UTF-8 BOM and the selected filters.
+CSV columns: content,topic,difficulty,option_a,option_b,option_c,option_d,correct_option_index,explanation,is_active. Import accepts A-D or 0-3; explanation and is_active are optional. Import supports comma- and semicolon-separated files, with or without an Excel separator hint. Export uses UTF-8 BOM, semicolon separators, an initial `sep=;` line for Excel, and the selected filters.
 GET_MY_PROFILE returns the current user without password hashes. UPDATE_MY_PROFILE accepts display_name and/or both current_password and new_password.
 GET_LEADERBOARD accepts room_id, limit, offset and is available to authenticated users after ENDED. Returns entries ordered by score descending, submission time ascending, user ID ascending, with rank and pagination.
 
@@ -198,6 +198,10 @@ Event types: EVENT_PARTICIPANT_JOINED, EVENT_ROOM_STARTED, EVENT_EXAM_AUTO_SUBMI
 Each data object includes room_id. Clients distinguish events from responses using type/request_id and refresh the matching room. Events are not replayed after disconnect.
 
 Internal IPC: the gateway adds connection_id and internal to the request envelope. Worker replies use a 4-byte total length, then 4-byte response length + response JSON, followed by zero or more 4-byte connection ID + 4-byte event length + NDJSON event. Internal __POLL_EVENTS and __CONNECTION_CLOSED are unavailable to public TCP callers.
+
+### LIST_ACTIVITY_LOGS
+
+Requires an ADMIN session. Optional filters: actor (username/display name), action (event code), group (account, security, exam, practice, question, system), target (entity ID), date_from and date_to (inclusive UTC dates, YYYY-MM-DD). Supports limit (1–50, default 25) and offset. Returns logs, limit, offset and has_more, sorted newest first. Each record includes the timestamp, actor ID/username, action, entity type/ID and recorded detail JSON. The dashboard reads SQLite activity records; file-only fallback errors remain in the server log.
 
 ---
 

@@ -151,7 +151,7 @@ def test_tcp_api_service_runs_auth_in_worker_thread_and_tracks_session_token() -
 
         bad_id = service.login("son_gui", "WrongPass123")
         wait_for(bad_id)
-        assert "UNAUTHORIZED" in failed[bad_id]
+        assert failed[bad_id] == "Tên đăng nhập hoặc mật khẩu chưa đúng. Vui lòng kiểm tra lại."
         assert not service.authenticated
 
         ok_id = service.login("son_gui", "StrongPass123")
@@ -253,6 +253,8 @@ assert window.user.username == "gui_student"
 assert service.authenticated
 assert "questions" not in window.nav_buttons
 assert "questions" not in window.page_map
+assert "activity_logs" not in window.nav_buttons
+assert "activity_logs" not in window.page_map
 assert "gui_student" in window.dashboard.session_label.text()
 
 # 4. Logout revokes session and returns cleanly to auth page
@@ -270,6 +272,35 @@ wait_until(lambda: "#16A34A" in window.auth.login_notice.styleSheet())
 window.auth.login_password.setText("AdminPass123")
 window.auth._login()
 wait_until(lambda: window.user is not None and window.user.role == "ADMIN")
+window.nav_buttons["activity_logs"].click()
+logs = window.page_map["activity_logs"]
+wait_until(lambda: logs._request_id is None)
+assert window.pages.currentWidget() is logs
+assert logs.table.rowCount() > 0
+logs.actor.setText("gui_admin")
+logs.action.setCurrentIndex(logs.action.findData("LOGIN_SUCCESS"))
+logs.group.setCurrentIndex(logs.group.findData("account"))
+logs.refresh()
+wait_until(lambda: logs._request_id is None)
+assert logs.table.rowCount() == 1
+assert logs.table.item(0, 1).text() == "gui_admin"
+assert logs.table.item(0, 2).toolTip() == "LOGIN_SUCCESS"
+assert logs.date_from.isEnabled() and logs.date_to.isEnabled()
+logs.period.setCurrentIndex(logs.period.findData("all"))
+logs.date_from.setDate(logs.date_from.date().addDays(-1))
+assert logs.period.currentData() == "custom"
+logs.refresh()
+wait_until(lambda: logs._request_id is None)
+assert logs.table.rowCount() == 1
+logs.period.setCurrentIndex(logs.period.findData("today"))
+assert logs.date_from.date() == logs.date_to.date()
+logs.actor.setText("gui_student")
+logs.group.setCurrentIndex(logs.group.findData("security"))
+logs.action.setCurrentIndex(logs.action.findData("LOGIN_FAILED"))
+logs.refresh()
+wait_until(lambda: logs._request_id is None)
+assert logs.table.rowCount() == 1
+assert logs.table.item(0, 2).toolTip() == "LOGIN_FAILED"
 window.nav_buttons["questions"].click()
 bank = window.page_map["questions"]
 wait_until(lambda: not bank._pending)
@@ -357,6 +388,9 @@ with TemporaryDirectory() as csv_tmp:
     try:
         bank._export_csv()
         wait_until(lambda: bank._export_path is None and Path(csv_path).exists())
+        with Path(csv_path).open(encoding="utf-8-sig") as csv_file:
+            assert csv_file.readline().strip() == "sep=;"
+            assert len(csv_file.readline().strip().split(";")) == 10
         exported = bank._csv_question_rows(csv_path)
         assert len(exported) == 1
         assert exported[0]["correct_option_index"] == 1

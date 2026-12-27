@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 
 import pytest
@@ -37,3 +38,22 @@ def test_csv_active_state(tmp_path: Path):
     file.write_text("content,topic,difficulty,option_a,option_b,option_c,option_d,correct_option_index,is_active\n"
                     "Question,TCP,easy,A,B,C,D,0,0\n", encoding="utf-8-sig")
     assert QuestionBankPage._csv_question_rows(str(file))[0]["is_active"] == 0
+
+
+@pytest.mark.parametrize("delimiter,hint", [(";", True), (";", False), (",", True)])
+def test_excel_csv_separators_preserve_question_data(tmp_path, delimiter, hint):
+    path = tmp_path / "excel.csv"
+    content = 'Câu hỏi có dấu phẩy, chấm phẩy; và dấu "ngoặc"\nDòng tiếp theo'
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        if hint:
+            stream.write(f"sep={delimiter}\r\n")
+        writer = csv.writer(stream, delimiter=delimiter)
+        writer.writerow(["content", "topic", "difficulty", "option_a", "option_b", "option_c", "option_d",
+                         "correct_option_index", "explanation", "is_active"])
+        writer.writerow([content, "Mạng máy tính", "easy", "A, B", "C; D", "C", "D", "B", "Giải thích", 0])
+
+    question = QuestionBankPage._csv_question_rows(str(path))[0]
+    assert question["content"] == content
+    assert question["options"] == ["A, B", "C; D", "C", "D"]
+    assert question["correct_option_index"] == 1
+    assert question["is_active"] == 0

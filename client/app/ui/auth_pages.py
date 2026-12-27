@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from ..config import SERVER_HOST, SERVER_PORT
 from ..services.tcp_api_service import TcpApiService
+from ..user_messages import value_label
 from .widgets import MetricCard, PrimaryButton, SecondaryButton
 
 
@@ -39,12 +40,12 @@ class LiveUser:
     @classmethod
     def from_wire(cls, value: object) -> "LiveUser":
         if not isinstance(value, dict):
-            raise ValueError("Server did not return user data")
+            raise ValueError("Chưa nhận được thông tin tài khoản. Vui lòng đăng nhập lại.")
         user_id = value.get("id")
         username = value.get("username")
         role = value.get("role")
         if not isinstance(user_id, int) or not isinstance(username, str) or not isinstance(role, str):
-            raise ValueError("Server returned invalid user data")
+            raise ValueError("Thông tin tài khoản nhận được chưa hợp lệ. Vui lòng đăng nhập lại.")
         created_at = value.get("created_at", "")
         display_name = value.get("display_name", "")
         return cls(
@@ -58,7 +59,7 @@ class LiveUser:
 
 def _response_data(response: object) -> dict[str, Any]:
     if not isinstance(response, dict) or not isinstance(response.get("data"), dict):
-        raise ValueError("Server returned an invalid success response")
+        raise ValueError("Dữ liệu nhận được chưa hợp lệ. Vui lòng thử lại.")
     return response["data"]
 
 
@@ -106,22 +107,22 @@ class LiveAuthPage(QWidget):
         title = QLabel("QuizzHub")
         title.setStyleSheet("color:white;font-size:34px;font-weight:700;")
         layout.addWidget(title)
-        copy = QLabel("Ứng dụng thi trắc nghiệm TCP NDJSON\nĐăng nhập để tham gia phòng thi và quản lý bài làm.")
+        copy = QLabel("Học và thi trắc nghiệm trực tuyến\nĐăng nhập để tham gia phòng thi và quản lý bài làm.")
         copy.setStyleSheet("color:#BFD4EA;font-size:16px;")
         copy.setWordWrap(True)
         layout.addWidget(copy)
         layout.addSpacing(22)
         facts = QLabel(
-            "✓  Xác thực trực tiếp qua TCP C Gateway\n"
-            "✓  Truyền nhận NDJSON qua thư viện C client\n"
-            "✓  Xử lý mạng bất đồng bộ trên QThread"
+            "✓  Tham gia phòng thi cùng mọi người\n"
+            "✓  Luyện tập theo chủ đề và độ khó\n"
+            "✓  Theo dõi kết quả và tiến bộ học tập"
         )
         facts.setStyleSheet("color:#D7E5F3;line-height:1.8;")
         layout.addWidget(facts)
         layout.addStretch()
         host = getattr(self.service, "host", SERVER_HOST)
         port = getattr(self.service, "port", SERVER_PORT)
-        self.endpoint_caption = QLabel(f"Server TCP: {host}:{port}")
+        self.endpoint_caption = QLabel(f"Máy chủ: {host}:{port}")
         self.endpoint_caption.setStyleSheet("color:#8CA8C1;font-size:12px;")
         layout.addWidget(self.endpoint_caption)
         return panel
@@ -159,9 +160,9 @@ class LiveAuthPage(QWidget):
             port = int(port_text)
             self.service.set_endpoint(host, port)
         except ValueError:
-            self._set_login_error("Địa chỉ Server Host hoặc Port (1–65535) không hợp lệ.")
+            self._set_login_error("Địa chỉ máy chủ hoặc cổng kết nối chưa hợp lệ. Cổng cần là số từ 1 đến 65535.")
             return False
-        self.endpoint_caption.setText(f"Server TCP: {host}:{port}")
+        self.endpoint_caption.setText(f"Máy chủ: {host}:{port}")
         return True
 
     def _set_login_error(self, message: str) -> None:
@@ -178,24 +179,24 @@ class LiveAuthPage(QWidget):
         self.stack.setCurrentIndex(index)
 
     def _login_form(self) -> QWidget:
-        frame, layout = self._form_shell("Chào mừng trở lại", "Đăng nhập bằng tài khoản đã đăng ký trên server.")
+        frame, layout = self._form_shell("Chào mừng trở lại", "Đăng nhập để tiếp tục học tập và tham gia phòng thi.")
         form = QFormLayout()
         self.login_username = QLineEdit()
-        self.login_username.setPlaceholderText("Username")
+        self.login_username.setPlaceholderText("Tên đăng nhập")
         self.login_password = QLineEdit()
         self.login_password.setPlaceholderText("Mật khẩu")
         self.login_password.setEchoMode(QLineEdit.Password)
         endpoint_row = QHBoxLayout()
         endpoint_row.setSpacing(8)
         self.server_host = QLineEdit(str(getattr(self.service, "host", SERVER_HOST)))
-        self.server_host.setPlaceholderText("Host (vd: 127.0.0.1)")
+        self.server_host.setPlaceholderText("Địa chỉ máy chủ (vd: 127.0.0.1)")
         self.server_port = QLineEdit(str(getattr(self.service, "port", SERVER_PORT)))
-        self.server_port.setPlaceholderText("Port")
+        self.server_port.setPlaceholderText("Cổng")
         self.server_port.setFixedWidth(84)
         endpoint_row.addWidget(self.server_host, 1)
         endpoint_row.addWidget(self.server_port)
-        form.addRow("Server", endpoint_row)
-        form.addRow("Username", self.login_username)
+        form.addRow("Máy chủ", endpoint_row)
+        form.addRow("Tên đăng nhập", self.login_username)
         form.addRow("Mật khẩu", self.login_password)
         layout.addLayout(form)
         self.login_notice = self._notice_label()
@@ -212,7 +213,7 @@ class LiveAuthPage(QWidget):
     def _register_form(self) -> QWidget:
         frame, layout = self._form_shell(
             "Tạo tài khoản",
-            "Đăng ký tài khoản mới và lưu an toàn trên SQLite phía server.",
+            "Tạo tài khoản để luyện tập, tham gia thi hoặc quản lý phòng thi.",
         )
         form = QFormLayout()
         self.register_username = QLineEdit()
@@ -227,7 +228,7 @@ class LiveAuthPage(QWidget):
         self.register_role.addItem("Thí sinh", "STUDENT")
         self.register_role.addItem("Chủ phòng", "HOST")
         self.register_role.addItem("Quản trị viên", "ADMIN")
-        form.addRow("Username", self.register_username)
+        form.addRow("Tên đăng nhập", self.register_username)
         form.addRow("Mật khẩu", self.register_password)
         form.addRow("Xác nhận", self.register_confirm)
         form.addRow("Vai trò", self.register_role)
@@ -249,7 +250,7 @@ class LiveAuthPage(QWidget):
         username = self.login_username.text().strip()
         password = self.login_password.text()
         if not username or not password:
-            self._set_login_error("Hãy nhập username và mật khẩu.")
+            self._set_login_error("Vui lòng nhập tên đăng nhập và mật khẩu.")
             return
         self.login_notice.clear()
         self.login_button.setEnabled(False)
@@ -259,12 +260,12 @@ class LiveAuthPage(QWidget):
 
     def _register(self) -> None:
         if not self._apply_endpoint():
-            self.register_notice.setText("Địa chỉ Server Host hoặc Port không hợp lệ (chỉnh ở màn đăng nhập).")
+            self.register_notice.setText("Địa chỉ máy chủ hoặc cổng kết nối chưa hợp lệ. Vui lòng quay lại màn đăng nhập để chỉnh.")
             return
         username = self.register_username.text().strip()
         password = self.register_password.text()
         if not username or not password:
-            self.register_notice.setText("Username và mật khẩu là bắt buộc.")
+            self.register_notice.setText("Vui lòng nhập tên đăng nhập và mật khẩu.")
             return
         if password != self.register_confirm.text():
             self.register_notice.setText("Xác nhận mật khẩu chưa khớp.")
@@ -376,7 +377,7 @@ class LiveDashboardPage(QWidget):
         host = getattr(service, "host", SERVER_HOST)
         port = getattr(service, "port", SERVER_PORT)
         self.session_label = QLabel(
-            f"Tên hiển thị: {user.label} · Username: @{user.username} · Vai trò: {user.role} · Server: {host}:{port}"
+            f"Tên hiển thị: {user.label} · Tài khoản: @{user.username} · Vai trò: {value_label(user.role)} · Máy chủ: {host}:{port}"
         )
         self.session_label.setObjectName("subtle")
         self.session_label.setWordWrap(True)
@@ -429,7 +430,7 @@ class LiveDashboardPage(QWidget):
         host = getattr(self.service, "host", SERVER_HOST)
         port = getattr(self.service, "port", SERVER_PORT)
         self.session_label.setText(
-            f"Tên hiển thị: {clean} - Username: @{self.user.username} - {self.user.role} - Server: {host}:{port}"
+            f"Tên hiển thị: {clean} - Tài khoản: @{self.user.username} - {value_label(self.user.role)} - Máy chủ: {host}:{port}"
         )
 
     def _logout(self) -> None:

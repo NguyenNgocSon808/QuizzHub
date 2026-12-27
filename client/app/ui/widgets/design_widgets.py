@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -175,20 +176,53 @@ class ToastNotification(QFrame):
         }
         background, text_color, marker = colors.get(kind, colors["success"])
         self.setStyleSheet(
-            f"QFrame#toast{{background:{background};border:1px solid {background};}} "
-            f"QLabel{{color:{text_color};font-weight:600;}}"
+            f"QFrame#toast{{background:{background};border:1px solid {text_color};padding:0px;}} "
+            f"QFrame#toast QLabel{{background:transparent;color:{text_color};font-weight:600;"
+            "border:none;padding:0px;margin:0px;}"
         )
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 9, 12, 9)
-        layout.addWidget(QLabel(marker))
-        text_label = QLabel(message)
-        text_label.setWordWrap(True)
-        text_label.setMaximumWidth(420)
-        layout.addWidget(text_label)
-        self.adjustSize()
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
+        icon = QLabel(marker)
+        icon.setFixedWidth(18)
+        icon.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+        layout.addWidget(icon)
+        self.text_label = QLabel(message)
+        self.text_label.setTextFormat(Qt.PlainText)
+        self.text_label.setWordWrap(True)
+        self.text_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        layout.addWidget(self.text_label, 1)
+        self.close_button = QPushButton("×")
+        self.close_button.setToolTip("Đóng thông báo")
+        self.close_button.setAccessibleName("Đóng thông báo")
+        self.close_button.setFixedSize(28, 28)
+        self.close_button.setStyleSheet(
+            f"QPushButton{{color:{text_color};background:transparent;border:none;"
+            "padding:0px;min-height:0px;font-size:20px;}"
+            "QPushButton:hover{background:rgba(0,0,0,0.08);border-radius:6px;}"
+        )
+        self.close_button.clicked.connect(self.close)
+        layout.addWidget(self.close_button, 0, Qt.AlignTop)
+        self.setAccessibleName("Thông báo")
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.close)
+        parent.installEventFilter(self)
+
+    def _fit_content(self) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self.ensurePolished()
+        # Fix the wrapping width before measuring height. sizeHint() alone can
+        # choose a narrower layout after show(), cutting Vietnamese text.
+        width = max(120, min(480, parent.width() - 40))
+        text_width = max(24, width - 96)
+        self.text_label.setFixedWidth(text_width)
+        text_height = max(self.text_label.fontMetrics().height(), self.text_label.heightForWidth(text_width))
+        self.text_label.setMinimumHeight(text_height + 4)
+        self.setFixedSize(width, max(28, text_height + 4) + 24)
+        self.layout().activate()
 
     @staticmethod
     def _reposition_all(parent: QWidget) -> None:
@@ -197,26 +231,46 @@ class ToastNotification(QFrame):
             if toast is not None and toast.isVisible()
         ]
         parent._active_toasts = active  # type: ignore[attr-defined]
-        y_offset = 24
+        y_offset = 20
         for toast in reversed(active):
-            hint = toast.sizeHint()
-            x = max(12, parent.width() - hint.width() - 28)
-            y = max(12, parent.height() - hint.height() - y_offset)
+            toast._fit_content()
+            x = max(12, parent.width() - toast.width() - 20)
+            y = max(12, parent.height() - toast.height() - y_offset)
             toast.move(x, y)
-            y_offset += hint.height() + 10
+            y_offset += toast.height() + 10
 
-    def show_for(self, milliseconds: int = 3000) -> None:
+    def show_for(self, milliseconds: int = 5000) -> None:
         parent = self.parentWidget()
         if parent is not None:
             active: list[ToastNotification] = list(getattr(parent, "_active_toasts", []))
+            # Bound the stack so a burst of room events cannot fill the window.
+            for old in active[:-2]:
+                old.close()
+            active = list(getattr(parent, "_active_toasts", []))
             active.append(self)
             parent._active_toasts = active  # type: ignore[attr-defined]
-            self.destroyed.connect(lambda _obj=None, p=parent: ToastNotification._reposition_all(p))
+        self._fit_content()
         self.show()
         self.raise_()
         if parent is not None:
             ToastNotification._reposition_all(parent)
         self._timer.start(milliseconds)
+
+    def eventFilter(self, watched, event):
+        if watched is self.parentWidget() and event.type() == QEvent.Resize and self.isVisible():
+            self._reposition_all(watched)
+        return super().eventFilter(watched, event)
+
+    def closeEvent(self, event):
+        self._timer.stop()
+        parent = self.parentWidget()
+        if parent is not None:
+            parent._active_toasts = [  # type: ignore[attr-defined]
+                toast for toast in getattr(parent, "_active_toasts", []) if toast is not self
+            ]
+        super().closeEvent(event)
+        if parent is not None:
+            self._reposition_all(parent)
 
 
 def show_toast(parent: QWidget, message: str, kind: str = "success") -> None:

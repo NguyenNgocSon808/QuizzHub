@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from .auth import AuthMixin
 from .questions import QuestionMixin
 from .common import ApiError, fail
-from .activity_log import log_system_error, write_log
+from .activity_log import ActivityLogMixin, log_system_error, write_log
 from .rooms import RoomMixin
 from .practice import PracticeMixin
 from .history import HistoryMixin
@@ -45,10 +45,11 @@ TYPES = {
     "GET_MY_PROFILE",
     "UPDATE_MY_PROFILE",
     "GET_LEADERBOARD",
+    "LIST_ACTIVITY_LOGS",
 }
 
 
-class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin, HistoryMixin):
+class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin, HistoryMixin, ActivityLogMixin):
     def __init__(self, db: sqlite3.Connection, event_sink=None):
         self.db = db
         self.failures: dict[str, tuple[int, float]] = {}

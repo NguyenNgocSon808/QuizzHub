@@ -12,12 +12,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from ..user_messages import value_label
 from .widgets import PrimaryButton, SecondaryButton, show_toast
 
 
 def _response_data(response: object) -> dict[str, Any]:
     if not isinstance(response, dict) or not isinstance(response.get("data"), dict):
-        raise ValueError("Server returned an invalid success response")
+        raise ValueError("Dữ liệu nhận được chưa hợp lệ. Vui lòng thử lại.")
     return response["data"]
 
 
@@ -58,6 +59,8 @@ class QuestionDialog(QDialog):
         self.error.setWordWrap(True)
         layout.addWidget(self.error)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setText("Lưu")
+        buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -117,7 +120,7 @@ class QuestionBankPage(QWidget):
         title = QLabel("Ngân hàng câu hỏi")
         title.setObjectName("pageTitle")
         copy.addWidget(title)
-        subtitle = QLabel("Dữ liệu đọc và ghi trực tiếp qua TCP server; chỉ ADMIN có quyền thao tác.")
+        subtitle = QLabel("Quản lý nội dung và trạng thái câu hỏi. Chỉ quản trị viên có quyền chỉnh sửa.")
         subtitle.setObjectName("subtle")
         copy.addWidget(subtitle)
         header.addLayout(copy, 1)
@@ -148,7 +151,7 @@ class QuestionBankPage(QWidget):
         self.difficulty.addItem("Trung bình", "medium")
         self.difficulty.addItem("Khó", "hard")
         self.difficulty.currentIndexChanged.connect(self._apply_filters)
-        self.include_inactive = QCheckBox("Hiện câu đã disable")
+        self.include_inactive = QCheckBox("Hiện câu đã ngừng sử dụng")
         self.include_inactive.setChecked(True)
         self.include_inactive.toggled.connect(self._apply_filters)
         refresh = SecondaryButton("Lọc")
@@ -236,7 +239,7 @@ class QuestionBankPage(QWidget):
         if QMessageBox.question(
             self,
             "Xác nhận",
-            f"Bạn muốn {'disable' if active else 'enable'} câu hỏi #{question['id']}?",
+            f"Bạn muốn {'ngừng sử dụng' if active else 'sử dụng lại'} câu hỏi #{question['id']}?",
             QMessageBox.Yes | QMessageBox.No,
         ) != QMessageBox.Yes:
             return
@@ -251,11 +254,26 @@ class QuestionBankPage(QWidget):
             "correct_option_index",
         }
         with Path(file_name).open("r", encoding="utf-8-sig", newline="") as source:
-            reader = csv.DictReader(source)
+            first_line = source.readline()
+            separator_hint = first_line.rstrip("\r\n")
+            if separator_hint in ("sep=,", "sep=;"):
+                delimiter = separator_hint[-1]
+                header_offset = 1
+            else:
+                # Older exports and CSV files saved by Excel may use either delimiter.
+                delimiter = next(
+                    (candidate for candidate in (",", ";")
+                     if required.issubset(next(csv.reader([first_line], delimiter=candidate), []))),
+                    ",",
+                )
+                header_offset = 0
+                source.seek(0)
+            reader = csv.DictReader(source, delimiter=delimiter)
             if reader.fieldnames is None or not required.issubset(set(reader.fieldnames)):
                 raise ValueError("CSV cần các cột: " + ", ".join(sorted(required)))
             questions: list[dict[str, Any]] = []
-            for line_number, row in enumerate(reader, start=2):
+            for row in reader:
+                line_number = reader.line_num + header_offset
                 content = (row.get("content") or "").strip()
                 topic = (row.get("topic") or "").strip()
                 difficulty = (row.get("difficulty") or "").strip()
@@ -267,16 +285,16 @@ class QuestionBankPage(QWidget):
                     try:
                         correct_index = int(correct_raw)
                     except ValueError as error:
-                        raise ValueError(f"Dòng {line_number}: correct_option_index phải là 0-3 hoặc A-D.") from error
+                        raise ValueError(f"Dòng {line_number}: đáp án đúng (correct_option_index) cần là số 0–3 hoặc chữ A–D.") from error
                 if not content or not topic or difficulty not in {"easy", "medium", "hard"} or not all(options):
                     raise ValueError(
-                        f"Dòng {line_number}: content, topic, difficulty (easy/medium/hard) và 4 đáp án là bắt buộc."
+                        f"Dòng {line_number}: cần có nội dung (content), chủ đề (topic), độ khó (difficulty: easy = Dễ, medium = Trung bình, hard = Khó) và đủ bốn đáp án."
                     )
                 if correct_index not in range(4):
-                    raise ValueError(f"Dòng {line_number}: correct_option_index phải từ 0 đến 3.")
+                    raise ValueError(f"Dòng {line_number}: đáp án đúng (correct_option_index) cần là số 0–3 tương ứng A–D.")
                 active_raw = (row.get("is_active") or "1").strip()
                 if active_raw not in ("0", "1"):
-                    raise ValueError(f"CSV row {line_number}: is_active must be 0 or 1")
+                    raise ValueError(f"Dòng {line_number}: cột trạng thái (is_active) cần là 1 (đang sử dụng) hoặc 0 (ngừng sử dụng).")
                 questions.append({
                     "content": content,
                     "topic": topic,
@@ -289,25 +307,28 @@ class QuestionBankPage(QWidget):
         if not questions:
             raise ValueError("CSV không có câu hỏi nào.")
         if len(questions) > 100:
-            raise ValueError("Mỗi lần import tối đa 100 dòng để đảm bảo transaction atomic.")
+            raise ValueError("Mỗi lần nhập tối đa 100 câu hỏi. Vui lòng chia tệp lớn thành nhiều tệp nhỏ hơn.")
         return questions
 
     def _import_csv_file(self) -> None:
-        file_name, _ = QFileDialog.getOpenFileName(self, "Chọn file CSV câu hỏi", "", "CSV files (*.csv)")
+        file_name, _ = QFileDialog.getOpenFileName(self, "Chọn tệp CSV câu hỏi", "", "Tệp CSV (*.csv)")
         if not file_name:
             return
         try:
             questions = self._csv_question_rows(file_name)
-        except (OSError, ValueError) as error:
+        except OSError:
+            QMessageBox.warning(self, "Không thể mở tệp", "Không đọc được tệp CSV. Vui lòng kiểm tra tệp có tồn tại và bạn có quyền mở tệp.")
+            return
+        except ValueError as error:
             QMessageBox.warning(self, "CSV không hợp lệ", str(error))
             return
         request_id = self.service.import_questions(questions)
         self._pending[request_id] = "import_csv"
-        self.notice.setText(f"Đang import {len(questions)} câu hỏi từ CSV…")
+        self.notice.setText(f"Đang nhập {len(questions)} câu hỏi từ CSV…")
 
     def _export_csv(self) -> None:
         file_name, _ = QFileDialog.getSaveFileName(
-            self, "Xuất ngân hàng câu hỏi", "questions.csv", "CSV files (*.csv)"
+            self, "Xuất ngân hàng câu hỏi", "questions.csv", "Tệp CSV (*.csv)"
         )
         if not file_name:
             return
@@ -343,7 +364,9 @@ class QuestionBankPage(QWidget):
         ]
         try:
             with self._export_path.open("w", encoding="utf-8-sig", newline="") as destination:
-                writer = csv.DictWriter(destination, fieldnames=fields)
+                # Explicit delimiter hint allows Excel to open the file as separate columns.
+                destination.write("sep=;\r\n")
+                writer = csv.DictWriter(destination, fieldnames=fields, delimiter=";")
                 writer.writeheader()
                 for question in self._export_rows:
                     raw_options = question.get("options")
@@ -365,9 +388,9 @@ class QuestionBankPage(QWidget):
                         "explanation": question.get("explanation", ""),
                         "is_active": 1 if question.get("is_active") else 0,
                     })
-        except OSError as error:
+        except OSError:
             self._reset_export()
-            QMessageBox.warning(self, "Không thể xuất CSV", str(error))
+            QMessageBox.warning(self, "Không thể xuất CSV", "Không ghi được tệp CSV. Hãy đóng tệp nếu đang mở trong Excel hoặc chọn thư mục lưu khác.")
             return
         self.notice.setText(f"Đã xuất {len(self._export_rows)} câu hỏi vào {self._export_path.name}.")
         show_toast(self, "Đã xuất CSV thành công.")
@@ -388,9 +411,9 @@ class QuestionBankPage(QWidget):
                 str(question.get("id", "")),
                 content[:90] + ("…" if len(content) > 90 else ""),
                 str(question.get("topic", "")),
-                str(question.get("difficulty", "")),
+                value_label(question.get("difficulty")),
                 correct_letter,
-                "Hoạt động" if question.get("is_active") else "Đã disable",
+                "Hoạt động" if question.get("is_active") else "Ngừng sử dụng",
             ]
             for column, value in enumerate(values):
                 self.table.setItem(row, column, QTableWidgetItem(value))
@@ -399,7 +422,7 @@ class QuestionBankPage(QWidget):
             menu = QMenu(actions)
             edit = menu.addAction("Sửa câu hỏi")
             edit.triggered.connect(lambda _checked=False, item=question: self._edit(item))
-            status = menu.addAction("Disable" if question.get("is_active") else "Enable")
+            status = menu.addAction("Ngừng sử dụng" if question.get("is_active") else "Sử dụng lại")
             status.triggered.connect(lambda _checked=False, item=question: self._toggle_active(item))
             actions.setMenu(menu)
             actions.setPopupMode(QToolButton.InstantPopup)
@@ -418,7 +441,7 @@ class QuestionBankPage(QWidget):
                 data = _response_data(response)
                 raw_questions = data.get("questions")
                 if not isinstance(raw_questions, list) or not all(isinstance(item, dict) for item in raw_questions):
-                    raise ValueError("Server returned invalid question data")
+                    raise ValueError("Dữ liệu câu hỏi nhận được chưa hợp lệ. Vui lòng tải lại.")
                 self.questions = raw_questions
                 self._has_more = bool(data.get("has_more"))
                 self.notice.setText(f"Hiển thị {len(self.questions)} câu hỏi · trang từ vị trí {self.offset + 1}")
@@ -431,7 +454,7 @@ class QuestionBankPage(QWidget):
                 data = _response_data(response)
                 raw_questions = data.get("questions")
                 if not isinstance(raw_questions, list) or not all(isinstance(item, dict) for item in raw_questions):
-                    raise ValueError("Server returned invalid question data")
+                    raise ValueError("Dữ liệu câu hỏi nhận được chưa hợp lệ. Vui lòng tải lại.")
                 self._export_rows.extend(raw_questions)
                 if bool(data.get("has_more")):
                     self._export_offset += len(raw_questions)
@@ -443,11 +466,11 @@ class QuestionBankPage(QWidget):
                 self.notice.setText(str(error))
             return
         messages = {
-            "import_csv": "CSV imported successfully.",
+            "import_csv": "Đã nhập câu hỏi từ tệp CSV thành công.",
             "create": "Đã tạo câu hỏi.",
             "update": "Đã cập nhật câu hỏi.",
-            "disable": "Đã disable câu hỏi.",
-            "enable": "Đã enable câu hỏi.",
+            "disable": "Đã ngừng sử dụng câu hỏi.",
+            "enable": "Đã cho phép sử dụng lại câu hỏi.",
         }
         message = messages.get(action, "Đã hoàn tất.")
         self.notice.setText(message)
