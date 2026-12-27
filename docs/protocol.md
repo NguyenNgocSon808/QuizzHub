@@ -173,3 +173,11 @@ Owner and participants can read results only after the room is ENDED.
 The owner receives all participant scores, while participants receive only their own result and answer review.
 The response data contains room, scope, results, results_truncated, review_truncated and, for participants, review with snapshot choices and correct answers.
 Outsiders receive FORBIDDEN, and authorized users requesting results before ENDED receive CONFLICT.
+
+### GET_MY_HISTORY and GET_MY_STATS
+
+Both require an authenticated session and use the current user's ID.
+GET_MY_HISTORY accepts limit (1-50, default 20) and offset (default 0).
+Returns attempts, limit, offset, has_more. Each attempt includes kind, title, score, correct_count, total, state and completed_at.
+GET_MY_STATS returns attempts, average_score, correct_count, total_questions, accuracy_percent, streak_days and by_topic (topic, difficulty, correct_count, total, accuracy_percent).
+Only submitted or auto-submitted exams and practice sessions are included. Topic and difficulty statistics use question snapshots.
