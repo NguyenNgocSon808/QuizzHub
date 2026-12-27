@@ -13,6 +13,7 @@ from .common import ApiError, fail
 from .activity_log import write_log
 from .rooms import RoomMixin
 from .practice import PracticeMixin
+from .history import HistoryMixin
 
 PUBLIC_TYPES = frozenset({"PING", "REGISTER", "LOGIN"})
 
@@ -37,10 +38,12 @@ TYPES = {
     "START_PRACTICE",
     "SAVE_PRACTICE_ANSWER",
     "SUBMIT_PRACTICE",
+    "GET_MY_HISTORY",
+    "GET_MY_STATS",
 }
 
 
-class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin):
+class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin, HistoryMixin):
     def __init__(self, db: sqlite3.Connection):
         self.db = db
         self._transaction_logs = None

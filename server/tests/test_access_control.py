@@ -473,6 +473,59 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(self.send_request("GET_ROOM_RESULTS", payload, token=outsider)["error"]["code"], "FORBIDDEN")
         self.assertEqual(self.send_request("GET_ROOM_RESULTS", payload)["error"]["code"], "UNAUTHORIZED")
 
+    def test_history_and_stats_combine_completed_exam_and_practice(self):
+        admin, _ = self.create_user_token("ADMIN")
+        host, _ = self.create_user_token("HOST")
+        student, _ = self.create_user_token("STUDENT")
+        outsider, _ = self.create_user_token("STUDENT")
+
+        def ok(kind, payload, token):
+            response = self.send_request(kind, payload, token=token)
+            self.assertEqual(response["type"], "OK", response)
+            return response["data"]
+
+        question = sample_question("History snapshot question")
+        question["topic"] = "History topic"
+        qid = ok("CREATE_QUESTION", question, admin)["question_id"]
+        settings = {"topic": "History topic", "difficulty": "easy",
+                    "question_count": 1, "duration_seconds": 300}
+        practice = ok("START_PRACTICE", settings, student)
+        ok("SAVE_PRACTICE_ANSWER", {"attempt_id": practice["attempt_id"],
+            "question_id": qid, "selected_option_position": 1}, student)
+        ok("SUBMIT_PRACTICE", {"attempt_id": practice["attempt_id"]}, student)
+        ok("START_PRACTICE", settings, student)  # unfinished: excluded
+        room = ok("CREATE_ROOM", {"name": "History room", "duration_seconds": 300,
+            "rules": [{"topic": "History topic", "difficulty": "easy", "quantity": 1}]}, host)
+        payload = {"room_id": room["room_id"]}
+        ok("JOIN_ROOM", payload, student)
+        ok("JOIN_ROOM", payload, outsider)
+        ok("START_ROOM", payload, host)
+        ok("END_ROOM", payload, host)  # both automatically submitted
+
+        changed = dict(question, topic="Changed topic", difficulty="hard")
+        ok("UPDATE_QUESTION", {"id": qid, "question": changed}, admin)
+        history = ok("GET_MY_HISTORY", {}, student)
+        self.assertEqual(len(history["attempts"]), 2)
+        self.assertEqual({row["kind"] for row in history["attempts"]}, {"PRACTICE", "EXAM"})
+        first = ok("GET_MY_HISTORY", {"limit": 1}, student)
+        second = ok("GET_MY_HISTORY", {"limit": 1, "offset": 1}, student)
+        self.assertTrue(first["has_more"])
+        self.assertFalse(second["has_more"])
+        self.assertEqual(first["attempts"] + second["attempts"], history["attempts"])
+        stats = ok("GET_MY_STATS", {}, student)
+        self.assertEqual(stats["attempts"], 2)
+        self.assertEqual(stats["average_score"], 5)
+        self.assertEqual(stats["correct_count"], 1)
+        self.assertEqual(stats["total_questions"], 2)
+        self.assertEqual(stats["accuracy_percent"], 50)
+        self.assertEqual(stats["by_topic"], [{"topic": "History topic", "difficulty": "easy",
+            "correct_count": 1, "total": 2, "accuracy_percent": 50}])
+        self.assertEqual(ok("GET_MY_STATS", {}, outsider)["attempts"], 1)
+        self.assertEqual(ok("GET_MY_HISTORY", {}, host)["attempts"], [])
+        self.assertEqual(ok("GET_MY_STATS", {}, host)["accuracy_percent"], 0)
+        self.assertEqual(self.send_request("GET_MY_HISTORY", {}, token=None)["error"]["code"], "UNAUTHORIZED")
+        self.assertEqual(self.send_request("GET_MY_HISTORY", {"limit": 0}, token=student)["error"]["code"], "BAD_REQUEST")
+
 
 if __name__ == "__main__":
     unittest.main()

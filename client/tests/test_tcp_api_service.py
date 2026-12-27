@@ -316,6 +316,32 @@ finally:
     QMessageBox.question = original_question
 bank.include_inactive.setChecked(False)
 wait_until(lambda: not bank._pending and bank.table.rowCount() == 0)
+# Standalone history page uses the real authenticated service.
+from client.app.ui.history_page import LiveHistoryPage
+history = LiveHistoryPage(service)
+history.show()
+history.refresh()
+wait_until(lambda: not history._pending)
+assert history.table.rowCount() == 0
+assert history._stats["attempts"] == 0
+responses = dict()
+service.request_succeeded.connect(lambda rid, response: responses.update([(rid, response)]))
+def request_data(rid):
+    wait_until(lambda: rid in responses)
+    return responses[rid]["data"]
+qid = bank.questions[0]["id"] if bank.questions else request_data(service.list_questions())["questions"][0]["id"]
+request_data(service.update_question(qid, is_active=True))
+attempt = request_data(service.start_practice("TCP Socket", "easy", 1, 60))
+request_data(service.save_practice_answer(attempt["attempt_id"], qid, 2))
+request_data(service.submit_practice(attempt["attempt_id"]))
+history.refresh()
+wait_until(lambda: not history._pending)
+assert history.table.rowCount() == 1
+assert history._stats["attempts"] == 1
+assert history._stats["accuracy_percent"] == 100
+assert list(history.score_chart.figure.axes[0].lines[0].get_ydata()) == [10.0]
+assert history.topic_chart.figure.axes[0].patches[0].get_height() == 100
+history.close()
 window.dashboard._logout()
 wait_until(lambda: window.user is None and not service.authenticated)
 window.close()
