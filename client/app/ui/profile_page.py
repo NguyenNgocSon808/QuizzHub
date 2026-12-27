@@ -5,6 +5,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from ..services.tcp_api_service import TcpApiService
+from ..user_messages import value_label
 from .auth_pages import LiveUser, _response_data
 from .widgets import PrimaryButton, SecondaryButton, show_toast
 
@@ -26,7 +27,7 @@ class LiveProfilePage(QWidget):
         card.setObjectName("sectionCard")
         form = QFormLayout(card)
         self.username = QLabel(user.username)
-        self.role = QLabel(user.role)
+        self.role = QLabel(value_label(user.role))
         self.display_name = QLineEdit(user.label)
         self.current_password = QLineEdit()
         self.current_password.setEchoMode(QLineEdit.Password)
@@ -34,7 +35,7 @@ class LiveProfilePage(QWidget):
         self.new_password = QLineEdit()
         self.new_password.setEchoMode(QLineEdit.Password)
         self.new_password.setPlaceholderText("Ít nhất 8 ký tự")
-        form.addRow("Username", self.username)
+        form.addRow("Tên đăng nhập", self.username)
         form.addRow("Vai trò", self.role)
         form.addRow("Tên hiển thị", self.display_name)
         form.addRow("Mật khẩu hiện tại", self.current_password)
@@ -95,7 +96,7 @@ class LiveProfilePage(QWidget):
                 attempts = data.get("attempts")
                 streak = data.get("streak_days")
                 if type(attempts) is not int or attempts < 0 or type(streak) is not int or streak < 0:
-                    raise ValueError("Server trả về thành tích không hợp lệ.")
+                    raise ValueError("Dữ liệu thành tích nhận được chưa hợp lệ. Vui lòng tải lại.")
                 badges = []
                 if attempts >= 5:
                     badges.append("Hoàn thành 5 bài")
@@ -105,7 +106,7 @@ class LiveProfilePage(QWidget):
                 return
             raw_user = data.get("user")
             if not isinstance(raw_user, dict):
-                raise ValueError("Server trả về hồ sơ không hợp lệ.")
+                raise ValueError("Dữ liệu hồ sơ nhận được chưa hợp lệ. Vui lòng tải lại.")
             display_name = raw_user.get("display_name")
             if isinstance(display_name, str):
                 self.display_name.setText(display_name)
@@ -114,7 +115,7 @@ class LiveProfilePage(QWidget):
                 self.new_password.clear()
                 show_toast(self, "Đã cập nhật hồ sơ.")
                 self.profile_updated.emit(raw_user)
-            self.notice.setText("Hồ sơ đã được đồng bộ với server.")
+            self.notice.setText("Đã tải thông tin hồ sơ mới nhất.")
         except ValueError as error:
             if action == "stats":
                 self.achievements.setText(str(error))

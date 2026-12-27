@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGridLayout,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from ..config import APP_TITLE, TOPICS, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH
 from ..services.tcp_api_service import TcpApiService
+from ..user_messages import value_label
 from .auth_pages import LiveAuthPage, LiveDashboardPage, LiveUser, _response_data
 from .widgets import (
     ChartCanvas,
@@ -104,7 +106,7 @@ class CreateRoomDialog(QDialog):
         header = QHBoxLayout()
         header.addWidget(QLabel("Quy tắc chọn câu hỏi"))
         header.addStretch()
-        add_rule = SecondaryButton("+ Thêm rule")
+        add_rule = SecondaryButton("+ Thêm nhóm câu hỏi")
         add_rule.clicked.connect(self._add_rule)
         header.addWidget(add_rule)
         root.addLayout(header)
@@ -115,6 +117,8 @@ class CreateRoomDialog(QDialog):
         self.notice.setWordWrap(True)
         root.addWidget(self.notice)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setText("Lưu")
+        buttons.button(QDialogButtonBox.Cancel).setText("Hủy")
         buttons.accepted.connect(self._accept_if_valid)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
@@ -145,7 +149,7 @@ class CreateRoomDialog(QDialog):
 
     def _remove_rule(self, frame: QFrame) -> None:
         if len(self._rules) <= 1:
-            self.notice.setText("Phòng cần ít nhất một rule.")
+            self.notice.setText("Phòng cần ít nhất một nhóm câu hỏi.")
             return
         self._rules = [rule for rule in self._rules if rule[0] is not frame]
         self.rules_layout.removeWidget(frame)
@@ -159,7 +163,7 @@ class CreateRoomDialog(QDialog):
             difficulty_value = str(difficulty.currentData())
             key = (topic_value, difficulty_value)
             if not topic_value:
-                raise ValueError("Mỗi rule phải có chủ đề.")
+                raise ValueError("Mỗi nhóm câu hỏi cần có chủ đề.")
             if key in seen:
                 raise ValueError("Không được lặp cùng chủ đề và độ khó.")
             seen.add(key)
@@ -203,7 +207,7 @@ class LiveRoomsPage(QWidget):
         title = QLabel("Phòng thi")
         title.setObjectName("pageTitle")
         copy.addWidget(title)
-        detail = QLabel("Danh sách phòng và mọi thao tác đều đi qua TCP server.")
+        detail = QLabel("Chọn phòng để tham gia thi, xem kết quả hoặc bảng xếp hạng.")
         detail.setObjectName("subtle")
         copy.addWidget(detail)
         header.addLayout(copy, 1)
@@ -236,6 +240,7 @@ class LiveRoomsPage(QWidget):
         self.notice.setObjectName("subtle")
         root.addWidget(self.notice)
         self.table = QTableWidget(0, 6)
+        self.table.setObjectName("roomsTable")
         self.table.setHorizontalHeaderLabels(
             [
                 "Tên phòng",
@@ -251,9 +256,10 @@ class LiveRoomsPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(46)
         self.table.verticalHeader().setMinimumSectionSize(46)
-        # One action column uses the remaining horizontal space. Its child layout
-        # keeps every button at its own text-driven size.
-        self.table.horizontalHeader().setStretchLastSection(True)
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(5, QHeaderView.Fixed)
         root.addWidget(self.table, 1)
         self.service.request_succeeded.connect(self._on_success)
         self.service.request_failed.connect(self._on_failure)
@@ -355,9 +361,11 @@ class LiveRoomsPage(QWidget):
                 else:
                     self.table.setItem(row, column, QTableWidgetItem(value))
             action_cell = QWidget()
+            action_cell.setObjectName("roomActions")
             action_layout = QHBoxLayout(action_cell)
-            action_layout.setContentsMargins(8, 2, 8, 2)
+            action_layout.setContentsMargins(8, 6, 8, 6)
             action_layout.setSpacing(8)
+            action_layout.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             if status == "WAITING":
                 if is_owner:
                     button = PrimaryButton("Bắt đầu")
@@ -457,18 +465,19 @@ class LiveRoomsPage(QWidget):
                     )
                 )
                 action_layout.addWidget(leaderboard)
-            action_layout.addStretch()
+            for index in range(action_layout.count()):
+                button = action_layout.itemAt(index).widget()
+                button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             action_layout.activate()
-            action_cell.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            action_cell.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             action_column_width = max(
-                action_column_width, action_cell.sizeHint().width() + 16
+                action_column_width, action_cell.sizeHint().width() + 20
             )
             self.table.setCellWidget(row, 5, action_cell)
-            self.table.setRowHeight(row, 46)
+            self.table.setRowHeight(row, max(54, action_layout.sizeHint().height() + 2))
         self.table.resizeColumnsToContents()
-        self.table.setColumnWidth(0, max(240, self.table.columnWidth(0)))
         self.table.setColumnWidth(2, max(112, status_column_width))
-        self.table.setColumnWidth(5, max(220, action_column_width))
+        self.table.setColumnWidth(5, max(90, action_column_width))
         if len(visible_rooms) != len(self.rooms):
             self.notice.setText(
                 f"Hiển thị {len(visible_rooms)}/{len(self.rooms)} phòng theo bộ lọc."
@@ -487,7 +496,7 @@ class LiveRoomsPage(QWidget):
                 if not isinstance(raw_rooms, list) or not all(
                     isinstance(room, dict) for room in raw_rooms
                 ):
-                    raise ValueError("Server trả về dữ liệu phòng không hợp lệ.")
+                    raise ValueError("Dữ liệu phòng nhận được chưa hợp lệ. Vui lòng tải lại.")
                 self.rooms = raw_rooms
                 self.notice.setText(f"Có {len(self.rooms)} phòng.")
                 self._render()
@@ -525,7 +534,7 @@ class LivePracticePage(QWidget):
         title.setObjectName("pageTitle")
         root.addWidget(title)
         detail = QLabel(
-            "Server chọn và chấm đề; client không nhận đáp án đúng khi đang làm bài."
+            "Chọn chủ đề, độ khó và số câu để luyện tập. Đáp án sẽ hiển thị sau khi nộp bài."
         )
         detail.setObjectName("subtle")
         detail.setWordWrap(True)
@@ -572,7 +581,7 @@ class LivePracticePage(QWidget):
             self.duration.value(),
         )
         self._pending.add(request_id)
-        self.notice.setText("Server đang tạo snapshot đề luyện tập…")
+        self.notice.setText("Đang chuẩn bị câu hỏi cho bài luyện tập…")
 
     def _on_success(self, request_id: str, response: object) -> None:
         if request_id not in self._pending:
@@ -783,7 +792,7 @@ class LiveExamPage(QWidget):
             or not raw_questions
             or not all(isinstance(question, dict) for question in raw_questions)
         ):
-            raise ValueError("Server trả về đề thi không hợp lệ.")
+            raise ValueError("Đề thi nhận được chưa hợp lệ. Vui lòng mở lại bài thi.")
         self.mode = "practice" if practice else "room"
         self.room_id = _safe_int(data.get("room_id"))
         self.attempt_id = _safe_int(data.get("attempt_id"))
@@ -829,7 +838,7 @@ class LiveExamPage(QWidget):
         self._rebuild_nav_grid()
         self._render_question()
         self._update_controls()
-        self.notice.setText("Chọn đáp án để tự động lưu trên server.")
+        self.notice.setText("Chọn đáp án để tự động lưu bài làm.")
         self.timer.start(1000)
         self._tick()
 
@@ -970,7 +979,7 @@ class LiveExamPage(QWidget):
         )
         message = f"Bạn còn {unanswered} câu chưa chọn."
         if unsaved:
-            message += f" Có {unsaved} lựa chọn chưa được xác nhận lưu. Server sẽ chấm theo đáp án đã lưu."
+            message += f" Có {unsaved} lựa chọn chưa được xác nhận lưu. Bài thi sẽ được chấm theo các đáp án đã lưu thành công."
         if (
             QMessageBox.question(
                 self,
@@ -995,7 +1004,7 @@ class LiveExamPage(QWidget):
         self.notice.setText(
             "Đã hết giờ. Đang lấy kết quả…"
             if self._expired
-            else "Server đang chấm bài…"
+            else "Đang chấm bài…"
         )
 
     def _tick(self) -> None:
@@ -1026,7 +1035,7 @@ class LiveExamPage(QWidget):
         try:
             data = _wire_data(response)
             if request_id in self._pending_saves and data.get("saved") is not True:
-                raise ValueError("Server chưa xác nhận lưu đáp án.")
+                raise ValueError("Chưa xác nhận được việc lưu đáp án. Vui lòng thử lại.")
         except ValueError as error:
             self._on_failure(request_id, str(error))
             return
@@ -1047,7 +1056,7 @@ class LiveExamPage(QWidget):
                     "Một số đáp án chưa được xác nhận lưu. Chọn câu đánh dấu ! để lưu lại."
                 )
             else:
-                self.notice.setText("Đã lưu đáp án trên server.")
+                self.notice.setText("Đã lưu đáp án.")
             return
         self._submit_request = None
         self._finished = True
@@ -1159,9 +1168,9 @@ class LiveLobbyDialog(QDialog):
         is_owner = bool(data.get("is_owner"))
         self.title.setText(f"Sảnh chờ · {room.get('name', '')}")
         self.detail.setText(
-            f"Trạng thái: {status} · "
+            f"Trạng thái: {value_label(status)} · "
             f"Thời lượng: {_format_duration(room.get('duration_seconds'))}. "
-            "Danh sách này được tải từ server."
+            "Danh sách thí sinh đã tham gia phòng."
         )
         raw_participants = data.get("participants")
         participants = raw_participants if isinstance(raw_participants, list) else []
@@ -1181,7 +1190,7 @@ class LiveLobbyDialog(QDialog):
             values = [
                 str(participant.get("user_id", "")),
                 str(participant.get("display_name", "")),
-                p_state,
+                value_label(p_state),
             ]
             for column, value in enumerate(values):
                 self.table.setItem(row, column, QTableWidgetItem(value))
@@ -1327,7 +1336,7 @@ class LiveMainWindow(QMainWindow):
         layout.addWidget(brand)
         layout.addSpacing(24)
 
-        self.identity = QLabel(f"{user.label}\n@{user.username} · {user.role}")
+        self.identity = QLabel(f"{user.label}\n@{user.username} · {value_label(user.role)}")
         self.identity.setObjectName("sideUser")
         self.identity.setWordWrap(True)
         layout.addWidget(self.identity)
@@ -1354,7 +1363,7 @@ class LiveMainWindow(QMainWindow):
             self.nav_buttons[key] = button
 
         layout.addStretch()
-        note = QLabel("TCP/NDJSON · C Gateway")
+        note = QLabel("Học tập và thi trực tuyến")
         note.setObjectName("caption")
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -1371,7 +1380,7 @@ class LiveMainWindow(QMainWindow):
         layout.addStretch()
         self.topbar_avatar = UserAvatar(user.label, 34)
         layout.addWidget(self.topbar_avatar)
-        self.topbar_identity = QLabel(f"{user.label}\n@{user.username} · {user.role}")
+        self.topbar_identity = QLabel(f"{user.label}\n@{user.username} · {value_label(user.role)}")
         self.topbar_identity.setObjectName("caption")
         layout.addWidget(self.topbar_identity)
         return topbar
@@ -1403,7 +1412,7 @@ class LiveMainWindow(QMainWindow):
             answer = QMessageBox.question(
                 self,
                 "Rời màn hình làm bài?",
-                "Bài làm chưa được nộp. Server chỉ lưu những đáp án đã được xác nhận. "
+                "Bài làm chưa được nộp. Chỉ những đáp án đã lưu thành công mới được giữ lại. "
                 "Bạn có muốn rời màn hình?",
                 QMessageBox.Yes | QMessageBox.No,
             )
@@ -1483,7 +1492,7 @@ class LiveMainWindow(QMainWindow):
             return
         self.user = LiveUser(self.user.id, self.user.username, self.user.role,
                              self.user.created_at, name)
-        identity = f"{self.user.label}\n@{self.user.username} - {self.user.role}"
+        identity = f"{self.user.label}\n@{self.user.username} - {value_label(self.user.role)}"
         self.identity.setText(identity)
         self.topbar_identity.setText(identity)
         self.topbar_avatar.set_name(self.user.label)

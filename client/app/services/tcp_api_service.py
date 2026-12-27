@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal, Slot
 
 from .network_client import NetworkClient, NetworkClientError
 from .question_api import QuestionApiMixin
+from ..user_messages import api_error_message, transport_error_message
 
 
 class _TcpRequestWorker(QObject):
@@ -143,7 +144,7 @@ class TcpApiService(QObject, QuestionApiMixin):
     def set_endpoint(self, host: str, port: int) -> None:
         clean_host = host.strip()
         if not clean_host or not (1 <= port <= 65535):
-            raise ValueError("Host hoặc port không hợp lệ.")
+            raise ValueError("Địa chỉ máy chủ hoặc cổng kết nối chưa hợp lệ.")
         self._host = clean_host
         self._port = port
         self._endpoint_changed.emit(clean_host, port)
@@ -344,17 +345,17 @@ class TcpApiService(QObject, QuestionApiMixin):
     def _handle_response(self, request_id: str, raw_response: object) -> None:
         request_type = self._pending_types.pop(request_id, "")
         if not isinstance(raw_response, dict):
-            self.request_failed.emit(request_id, "Server response is not a JSON object")
+            self.request_failed.emit(request_id, "Không đọc được phản hồi từ máy chủ. Vui lòng thử lại.")
             return
         if raw_response.get("type") != "OK":
             error = raw_response.get("error")
             if isinstance(error, dict):
                 code = error.get("code", "ERROR")
                 message = error.get("message", "Request failed")
-                self.request_failed.emit(request_id, f"{code}: {message}")
+                self.request_failed.emit(request_id, api_error_message(code, message, request_type))
             else:
                 self.request_failed.emit(
-                    request_id, "Server returned an invalid error response"
+                    request_id, "Máy chủ phản hồi chưa hợp lệ. Vui lòng thử lại sau."
                 )
             return
         if request_type == "LOGIN":
@@ -362,7 +363,7 @@ class TcpApiService(QObject, QuestionApiMixin):
             token = data.get("token") if isinstance(data, dict) else None
             if not isinstance(token, str) or not token:
                 self.request_failed.emit(
-                    request_id, "Login response does not contain a session token"
+                    request_id, "Chưa thể xác nhận đăng nhập. Vui lòng thử đăng nhập lại."
                 )
                 return
             self._token = token
@@ -373,4 +374,4 @@ class TcpApiService(QObject, QuestionApiMixin):
     @Slot(str, str)
     def _handle_transport_failure(self, request_id: str, message: str) -> None:
         self._pending_types.pop(request_id, None)
-        self.request_failed.emit(request_id, message)
+        self.request_failed.emit(request_id, transport_error_message(message))

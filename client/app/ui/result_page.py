@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget
+from ..user_messages import value_label
 from .widgets import SecondaryButton
 
 
@@ -69,7 +70,7 @@ class LiveResultPage(QWidget):
         self.summary.setText(
             f"Điểm: {_safe_float(data.get('score')):.2f}/10 · "
             f"Đúng {_safe_int(data.get('correct_count'))}/{_safe_int(data.get('total'))} · "
-            f"Trạng thái {data.get('state', '')}."
+            f"Trạng thái {value_label(data.get('state'))}."
         )
         if not practice:
             self.results.setRowCount(0)
@@ -78,7 +79,7 @@ class LiveResultPage(QWidget):
 
         self.results.setRowCount(1)
         summary_cells = [
-            "1", str(data.get("username", "Bạn")), str(data.get("state", "")),
+            "1", str(data.get("username", "Bạn")), value_label(data.get("state")),
             str(data.get("correct_count", "")), str(data.get("total", "")),
             f"{_safe_float(data.get('score')):.2f}", str(data.get("submitted_at") or "—"),
         ]
@@ -119,7 +120,7 @@ class LiveResultPage(QWidget):
             if not isinstance(value, dict):
                 continue
             cells = [
-                str(row + 1), str(value.get("username", "")), str(value.get("state", "")),
+                str(row + 1), str(value.get("username", "")), value_label(value.get("state")),
                 str(value.get("correct_count", "")), str(value.get("total", "")),
                 f"{_safe_float(value.get('score')):.2f}", str(value.get("submitted_at") or "—"),
             ]
@@ -145,7 +146,7 @@ class LiveResultPage(QWidget):
         self.results.resizeColumnsToContents()
         self.review.resizeColumnsToContents()
         if data.get("results_truncated") or data.get("review_truncated"):
-            self.summary.setText(self.summary.text() + " Dữ liệu dài đã được phân trang/rút gọn để bảo vệ giới hạn giao thức.")
+            self.summary.setText(self.summary.text() + " Danh sách dài nên chỉ hiển thị một phần dữ liệu.")
 
     def show_leaderboard(self, data: dict[str, Any]) -> None:
         self._practice_result = False
@@ -159,7 +160,7 @@ class LiveResultPage(QWidget):
             if not isinstance(value, dict):
                 continue
             cells = [
-                str(value.get("rank", row + 1)), str(value.get("username", "")), str(value.get("state", "")),
+                str(value.get("rank", row + 1)), str(value.get("username", "")), value_label(value.get("state")),
                 str(value.get("correct_count", "")), str(value.get("total", "")),
                 f"{_safe_float(value.get('score')):.2f}", str(value.get("submitted_at") or "—"),
             ]
