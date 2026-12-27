@@ -251,11 +251,26 @@ class QuestionBankPage(QWidget):
             "correct_option_index",
         }
         with Path(file_name).open("r", encoding="utf-8-sig", newline="") as source:
-            reader = csv.DictReader(source)
+            first_line = source.readline()
+            separator_hint = first_line.rstrip("\r\n")
+            if separator_hint in ("sep=,", "sep=;"):
+                delimiter = separator_hint[-1]
+                header_offset = 1
+            else:
+                # Older exports and CSV files saved by Excel may use either delimiter.
+                delimiter = next(
+                    (candidate for candidate in (",", ";")
+                     if required.issubset(next(csv.reader([first_line], delimiter=candidate), []))),
+                    ",",
+                )
+                header_offset = 0
+                source.seek(0)
+            reader = csv.DictReader(source, delimiter=delimiter)
             if reader.fieldnames is None or not required.issubset(set(reader.fieldnames)):
                 raise ValueError("CSV cần các cột: " + ", ".join(sorted(required)))
             questions: list[dict[str, Any]] = []
-            for line_number, row in enumerate(reader, start=2):
+            for row in reader:
+                line_number = reader.line_num + header_offset
                 content = (row.get("content") or "").strip()
                 topic = (row.get("topic") or "").strip()
                 difficulty = (row.get("difficulty") or "").strip()
@@ -343,7 +358,9 @@ class QuestionBankPage(QWidget):
         ]
         try:
             with self._export_path.open("w", encoding="utf-8-sig", newline="") as destination:
-                writer = csv.DictWriter(destination, fieldnames=fields)
+                # Explicit delimiter hint allows Excel to open the file as separate columns.
+                destination.write("sep=;\r\n")
+                writer = csv.DictWriter(destination, fieldnames=fields, delimiter=";")
                 writer.writeheader()
                 for question in self._export_rows:
                     raw_options = question.get("options")
