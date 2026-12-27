@@ -580,5 +580,36 @@ class AccessControlTests(unittest.TestCase):
             self.assertTrue(db.execute("SELECT 1 FROM activity_logs WHERE action='QUESTIONS_IMPORTED'").fetchone())
 
 
+    def test_activity_log_browser_admin_filters_and_pagination(self):
+        admin_token, admin_id = self.create_user_token("ADMIN")
+        student_token, student_id = self.create_user_token("STUDENT")
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+            username = db.execute("SELECT username FROM users WHERE id=?", (student_id,)).fetchone()[0]
+            db.executemany(
+                "INSERT INTO activity_logs(actor_id,action,entity_type,entity_id,created_at) VALUES(?,?,?,?,?)",
+                [
+                    (student_id, "LOGIN_FAILED", "user", "audit-target", "2020-01-01 23:59:59"),
+                    (student_id, "ACCESS_DENIED", "user", "audit-target", "2020-01-02 00:00:00"),
+                    (student_id, "ACCESS_DENIED", "user", "audit-target", "2020-01-02 23:59:59"),
+                    (student_id, "LOGIN_SUCCESS", "session", "audit-target", "2020-01-02 22:00:00"),
+                    (admin_id, "ACCESS_DENIED", "user", "audit-target", "2020-01-02 20:00:00"),
+                ],
+            )
+            db.commit()
+        self.assertEqual(self.send_request("LIST_ACTIVITY_LOGS", {})["error"]["code"], "UNAUTHORIZED")
+        self.assertEqual(self.send_request("LIST_ACTIVITY_LOGS", {}, token=student_token)["error"]["code"], "FORBIDDEN")
+        filters = {"actor": username, "group": "security", "action": "ACCESS_DENIED",
+                   "target": "audit-target", "date_from": "2020-01-02", "date_to": "2020-01-02", "limit": 1}
+        first = self.send_request("LIST_ACTIVITY_LOGS", filters, token=admin_token)["data"]
+        second = self.send_request("LIST_ACTIVITY_LOGS", {**filters, "offset": 1}, token=admin_token)["data"]
+        self.assertTrue(first["has_more"])
+        self.assertFalse(second["has_more"])
+        self.assertEqual(first["logs"][0]["created_at"], "2020-01-02 23:59:59")
+        self.assertEqual(second["logs"][0]["created_at"], "2020-01-02 00:00:00")
+        self.assertEqual(first["logs"][0]["actor_id"], student_id)
+        self.assertNotIn("password_hash", first["logs"][0])
+        self.assertEqual(self.send_request("LIST_ACTIVITY_LOGS", {"date_from": "2020-02-30"}, token=admin_token)["error"]["code"], "BAD_REQUEST")
+
+
 if __name__ == "__main__":
     unittest.main()

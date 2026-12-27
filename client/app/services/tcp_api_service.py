@@ -305,6 +305,9 @@ class TcpApiService(QObject, QuestionApiMixin):
     def get_my_history(self, *, limit: int = 20, offset: int = 0) -> str:
         return self.request("GET_MY_HISTORY", {"limit": limit, "offset": offset}, authenticated=True)
 
+    def list_activity_logs(self, filters: dict[str, Any], *, limit: int = 25, offset: int = 0) -> str:
+        return self.request("LIST_ACTIVITY_LOGS", {**filters, "limit": limit, "offset": offset}, authenticated=True)
+
     def get_my_stats(self) -> str:
         return self.request("GET_MY_STATS", {}, authenticated=True)
 

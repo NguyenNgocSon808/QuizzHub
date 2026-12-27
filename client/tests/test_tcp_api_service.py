@@ -253,6 +253,8 @@ assert window.user.username == "gui_student"
 assert service.authenticated
 assert "questions" not in window.nav_buttons
 assert "questions" not in window.page_map
+assert "activity_logs" not in window.nav_buttons
+assert "activity_logs" not in window.page_map
 assert "gui_student" in window.dashboard.session_label.text()
 
 # 4. Logout revokes session and returns cleanly to auth page
@@ -270,6 +272,26 @@ wait_until(lambda: "#16A34A" in window.auth.login_notice.styleSheet())
 window.auth.login_password.setText("AdminPass123")
 window.auth._login()
 wait_until(lambda: window.user is not None and window.user.role == "ADMIN")
+window.nav_buttons["activity_logs"].click()
+logs = window.page_map["activity_logs"]
+wait_until(lambda: logs._request_id is None)
+assert window.pages.currentWidget() is logs
+assert logs.table.rowCount() > 0
+logs.actor.setText("gui_admin")
+logs.action.setCurrentIndex(logs.action.findData("LOGIN_SUCCESS"))
+logs.group.setCurrentIndex(logs.group.findData("account"))
+logs.refresh()
+wait_until(lambda: logs._request_id is None)
+assert logs.table.rowCount() == 1
+assert logs.table.item(0, 1).text() == "gui_admin"
+assert logs.table.item(0, 2).toolTip() == "LOGIN_SUCCESS"
+logs.actor.setText("gui_student")
+logs.group.setCurrentIndex(logs.group.findData("security"))
+logs.action.setCurrentIndex(logs.action.findData("LOGIN_FAILED"))
+logs.refresh()
+wait_until(lambda: logs._request_id is None)
+assert logs.table.rowCount() == 1
+assert logs.table.item(0, 2).toolTip() == "LOGIN_FAILED"
 window.nav_buttons["questions"].click()
 bank = window.page_map["questions"]
 wait_until(lambda: not bank._pending)

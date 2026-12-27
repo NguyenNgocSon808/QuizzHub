@@ -47,6 +47,7 @@ from .widgets import (
     show_toast,
 )
 from .question_bank import QuestionBankPage
+from .activity_log_page import ActivityLogPage
 from .history_page import LiveHistoryPage
 from .profile_page import LiveProfilePage
 from .result_page import LiveResultPage
@@ -1304,6 +1305,7 @@ class LiveMainWindow(QMainWindow):
         )
         if user.role == "ADMIN":
             self.page_map["questions"] = QuestionBankPage(self.service)
+            self.page_map["activity_logs"] = ActivityLogPage(self.service)
         for page in self.page_map.values():
             self.pages.addWidget(page)
 
@@ -1340,6 +1342,7 @@ class LiveMainWindow(QMainWindow):
         nav_items.extend([("history", "Lịch sử"), ("profile", "Hồ sơ")])
         if user.role == "ADMIN":
             nav_items.append(("questions", "Ngân hàng câu hỏi"))
+            nav_items.append(("activity_logs", "Nhật ký hoạt động"))
         for key, text in nav_items:
             button = QPushButton(text)
             button.setObjectName("nav")
@@ -1413,12 +1416,13 @@ class LiveMainWindow(QMainWindow):
         titles = {
             "dashboard": "Tổng quan",
             "questions": "Ngân hàng câu hỏi",
+            "activity_logs": "Nhật ký hoạt động",
             "rooms": "Phòng thi",
             "practice": "Luyện tập",
             "exam": "Làm bài",
         }
         titles.update({"history": "Lịch sử", "profile": "Hồ sơ", "result": "Kết quả"})
-        if key in ("dashboard", "history", "profile", "rooms"):
+        if key in ("dashboard", "history", "profile", "rooms", "activity_logs"):
             page.refresh()
         if key == "dashboard":
             self._check_active_exam()

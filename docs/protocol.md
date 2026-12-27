@@ -199,6 +199,10 @@ Each data object includes room_id. Clients distinguish events from responses usi
 
 Internal IPC: the gateway adds connection_id and internal to the request envelope. Worker replies use a 4-byte total length, then 4-byte response length + response JSON, followed by zero or more 4-byte connection ID + 4-byte event length + NDJSON event. Internal __POLL_EVENTS and __CONNECTION_CLOSED are unavailable to public TCP callers.
 
+### LIST_ACTIVITY_LOGS
+
+Requires an ADMIN session. Optional filters: actor (username/display name), action (event code), group (account, security, exam, practice, question, system), target (entity ID), date_from and date_to (inclusive UTC dates, YYYY-MM-DD). Supports limit (1–50, default 25) and offset. Returns logs, limit, offset and has_more, sorted newest first. Each record includes the timestamp, actor ID/username, action, entity type/ID and recorded detail JSON. The dashboard reads SQLite activity records; file-only fallback errors remain in the server log.
+
 ---
 
 ### `GET_MY_ACTIVE_EXAM`
