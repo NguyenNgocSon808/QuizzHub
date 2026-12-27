@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from ..config import SERVER_HOST, SERVER_PORT
 from ..services.tcp_api_service import TcpApiService
-from .widgets import PrimaryButton, SecondaryButton
+from .widgets import MetricCard, PrimaryButton, SecondaryButton
 
 
 @dataclass(frozen=True)
@@ -317,6 +317,7 @@ class LiveDashboardPage(QWidget):
         self.service = service
         self.user = user
         self._pending_logout: str | None = None
+        self._pending_stats: str | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
@@ -329,14 +330,22 @@ class LiveDashboardPage(QWidget):
         self.greeting = QLabel(f"Xin chào, {user.label}!")
         self.greeting.setObjectName("pageTitle")
         hero_layout.addWidget(self.greeting)
-        copy = QLabel(
-            "Bạn đã kết nối trực tiếp tới QuizzHub TCP server. "
-            "Các phân hệ phòng thi, luyện tập, ngân hàng câu hỏi và thống kê sẽ được gắn vào khung làm việc này."
-        )
+        copy = QLabel("Tổng quan hoạt động học tập")
         copy.setObjectName("subtle")
         copy.setWordWrap(True)
         hero_layout.addWidget(copy)
         root.addWidget(hero)
+
+        metrics = QHBoxLayout()
+        self.metric_attempts = MetricCard("Bài hoàn thành", "0")
+        self.metric_average = MetricCard("Điểm trung bình", "0.00/10")
+        self.metric_accuracy = MetricCard("Tỷ lệ đúng", "0%")
+        for metric in (self.metric_attempts, self.metric_average, self.metric_accuracy):
+            metrics.addWidget(metric)
+        root.addLayout(metrics)
+        self.stats_notice = QLabel()
+        self.stats_notice.setObjectName("subtle")
+        root.addWidget(self.stats_notice)
 
         session_card = QFrame()
         session_card.setObjectName("sectionCard")
@@ -367,9 +376,18 @@ class LiveDashboardPage(QWidget):
         self.service.request_succeeded.connect(self._on_success)
         self.service.request_failed.connect(self._on_failure)
 
+    def refresh(self):
+        self._pending_stats = self.service.get_my_stats()
+        self.stats_notice.setText("Đang tải thống kê...")
+
     def set_display_name(self, name: str) -> None:
         clean = name.strip() or self.user.username
         self.greeting.setText(f"Xin chào, {clean}!")
+        host = getattr(self.service, "host", SERVER_HOST)
+        port = getattr(self.service, "port", SERVER_PORT)
+        self.session_label.setText(
+            f"Tên hiển thị: {clean} - Username: @{self.user.username} - {self.user.role} - Server: {host}:{port}"
+        )
 
     def _logout(self) -> None:
         self.logout_button.setEnabled(False)
@@ -377,11 +395,26 @@ class LiveDashboardPage(QWidget):
         self._pending_logout = self.service.logout()
 
     def _on_success(self, request_id: str, _response: object) -> None:
+        if request_id == self._pending_stats:
+            self._pending_stats = None
+            try:
+                data = _response_data(_response)
+                self.metric_attempts.set_value(str(data["attempts"]))
+                self.metric_average.set_value(f"{data['average_score']:.2f}/10")
+                self.metric_accuracy.set_value(f"{data['accuracy_percent']:.1f}%")
+                self.stats_notice.clear()
+            except (ValueError, KeyError, TypeError):
+                self.stats_notice.setText("Thống kê không hợp lệ")
+            return
         if request_id == self._pending_logout:
             self._pending_logout = None
             self.logged_out.emit()
 
     def _on_failure(self, request_id: str, message: str) -> None:
+        if request_id == self._pending_stats:
+            self._pending_stats = None
+            self.stats_notice.setText(message)
+            return
         if request_id == self._pending_logout:
             self._pending_logout = None
             self.logout_button.setEnabled(True)

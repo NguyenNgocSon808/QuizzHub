@@ -178,11 +178,30 @@ def test_room_and_practice_with_live_gateway(tmp_path, monkeypatch):
         exam = call(student_service, "get_exam", room_id)
         assert exam["questions"][0]["selected_option_id"] == option_ids[1]
         student.exam._send_submission()
-        wait_for(lambda: student.pages.currentWidget() is student.rooms)
+        wait_for(lambda: student.pages.currentWidget() is student.result)
+        assert student.result.review.rowCount() == 0
+        student.result.back_button.click()
+        assert student.pages.currentWidget() is student.rooms
         result = db.execute(
             "SELECT score FROM room_participants WHERE room_id=?", (room_id,)
         ).fetchone()
         assert result["score"] == 10
+
+        call(host_service, "end_room", room_id)
+        host.rooms.results_requested.emit(room_id)
+        wait_for(lambda: host.pages.currentWidget() is host.result)
+        assert host.result.results.rowCount() == 1
+        assert host.result.review.rowCount() == 0
+        student.rooms.results_requested.emit(room_id)
+        wait_for(lambda: student.pages.currentWidget() is student.result)
+        assert student.result.review.rowCount() == 1
+        assert student.result.review.item(0, 2).text().startswith("B.")
+        student.result.back_button.click()
+        student.rooms.leaderboard_requested.emit(room_id)
+        wait_for(lambda: student.pages.currentWidget() is student.result)
+        assert student.result.results.item(0, 0).text() == "1"
+        assert student.result.review.rowCount() == 0
+        student.result.back_button.click()
 
         room2 = call(
             host_service,
@@ -252,11 +271,28 @@ def test_room_and_practice_with_live_gateway(tmp_path, monkeypatch):
         student.exam._answer_selected(question_id, 2, True)
         wait_for(lambda: not student.exam._pending_saves)
         student.exam._send_submission()
-        wait_for(lambda: student.pages.currentWidget() is student.practice)
+        wait_for(lambda: student.pages.currentWidget() is student.result)
+        assert student.result.review.rowCount() == 1
+        student.result.back_button.click()
+        assert student.pages.currentWidget() is student.practice
         result = db.execute(
             "SELECT score FROM practice_sessions ORDER BY id DESC LIMIT 1"
         ).fetchone()
         assert result["score"] == 10
+        student.nav_buttons["history"].click()
+        wait_for(lambda: not student.history._pending and student.history.table.rowCount() == 3)
+        assert student.history._stats["attempts"] == 3
+        student.nav_buttons["profile"].click()
+        wait_for(lambda: not student.profile._pending)
+        student.profile.display_name.setText("Updated Student")
+        student.profile._save()
+        wait_for(lambda: not student.profile._pending)
+        assert student.user.label == "Updated Student"
+        assert "Updated Student" in student.identity.text()
+        student.nav_buttons["dashboard"].click()
+        wait_for(lambda: student.dashboard._pending_stats is None)
+        assert student.dashboard.metric_attempts.value.text() == "3"
+        assert "Updated Student" in student.dashboard.session_label.text()
     finally:
         for window in windows:
             window.close()
