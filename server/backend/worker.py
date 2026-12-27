@@ -56,6 +56,7 @@ def main() -> None:
         log_system_error("startup", error)
         raise SystemExit(1) from None
 
+    failures: dict[str, tuple[int, float]] = {}
     events = queue.SimpleQueue()
     connections = {}
 
@@ -92,6 +93,7 @@ def main() -> None:
             request = incoming.get("request")
             peer_ip = incoming.get("peer_ip", "")
             app = Application(init_db(db_path), events.put)
+            app.failures = failures
             try:
                 cid = incoming.get("connection_id", 0)
                 internal = incoming.get("internal") is True

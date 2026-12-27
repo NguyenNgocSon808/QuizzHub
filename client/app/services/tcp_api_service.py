@@ -22,13 +22,29 @@ class _TcpRequestWorker(QObject):
         super().__init__()
         self._client = NetworkClient(host, port, timeout)
         self._client.on_event = self.event_received.emit
+        self._active_token: str | None = None
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(100)
         self._poll_timer.timeout.connect(self.poll_events)
+        # Keep persistent TCP socket alive below the server's default 300s idle
+        # timeout so push events keep arriving while idle.
+        self._heartbeat_timer = QTimer(self)
+        self._heartbeat_timer.setInterval(60_000)
+        self._heartbeat_timer.timeout.connect(self.send_heartbeat)
 
     @Slot()
     def start_polling(self):
         self._poll_timer.start()
+        self._heartbeat_timer.start()
+
+    @Slot()
+    def send_heartbeat(self) -> None:
+        if not self._client.connected or not self._active_token:
+            return
+        try:
+            self._client.request("PING", {}, token=self._active_token)
+        except NetworkClientError:
+            self._client.close()
 
     @Slot()
     def poll_events(self):
@@ -64,11 +80,20 @@ class _TcpRequestWorker(QObject):
         except NetworkClientError as error:
             self.request_failed.emit(request_id, str(error))
             return
+        if isinstance(response, dict) and response.get("type") == "OK":
+            if request_type == "LOGIN":
+                data = response.get("data")
+                if isinstance(data, dict) and isinstance(data.get("token"), str):
+                    self._active_token = data["token"]
+            elif request_type == "LOGOUT":
+                self._active_token = None
         self.response_received.emit(request_id, response)
 
     @Slot()
     def close(self) -> None:
         self._poll_timer.stop()
+        self._heartbeat_timer.stop()
+        self._active_token = None
         self._client.close()
 
 
@@ -210,6 +235,9 @@ class TcpApiService(QObject, QuestionApiMixin):
 
     def get_exam(self, room_id: int) -> str:
         return self.request("GET_EXAM", {"room_id": room_id}, authenticated=True)
+
+    def get_my_active_exam(self) -> str:
+        return self.request("GET_MY_ACTIVE_EXAM", {}, authenticated=True)
 
     def save_answer(self, room_id: int, question_id: int, option_id: int) -> str:
         return self.request(

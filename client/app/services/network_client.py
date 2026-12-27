@@ -56,6 +56,25 @@ class NetworkClient:
 
     max_line_bytes = 64 * 1024
     max_response_line_bytes = 8 * 1024 * 1024
+    _IDEMPOTENT_TYPES = frozenset({
+        "PING",
+        "LOGIN",
+        "LOGOUT",
+        "GET_MY_PROFILE",
+        "GET_MY_ACTIVE_EXAM",
+        "LIST_ROOMS",
+        "LIST_QUESTIONS",
+        "GET_ROOM_LOBBY",
+        "GET_EXAM",
+        "SAVE_ANSWER",
+        "SUBMIT_EXAM",
+        "GET_ROOM_RESULTS",
+        "GET_LEADERBOARD",
+        "SAVE_PRACTICE_ANSWER",
+        "SUBMIT_PRACTICE",
+        "GET_MY_HISTORY",
+        "GET_MY_STATS",
+    })
 
     def __init__(self, host: str = "127.0.0.1", port: int = 5050, timeout: float = 3.0) -> None:
         self.host = host
@@ -121,28 +140,45 @@ class NetworkClient:
         if len(encoded) > self.max_line_bytes:
             raise NetworkClientError("Request exceeds the 64 KiB NDJSON limit")
 
-        try:
-            handle = self._ensure_connection()
-            input_buffer = ctypes.create_string_buffer(encoded)
-            rc = _transport().qh_send(handle, input_buffer, len(encoded))
-            if rc:
-                raise NetworkClientError(f"C transport send failed (code {rc})")
-            deadline = monotonic() + self.timeout
-            while monotonic() < deadline:
-                response = self.receive(max(0, int((deadline - monotonic()) * 1000)))
-                if response is None:
-                    continue
-                if self.is_event(response):
-                    if self.on_event is not None:
-                        self.on_event(response)
-                    continue
-                if response.get("request_id") != identifier:
-                    raise NetworkClientError("Server response request_id does not match")
-                return response
-            raise NetworkClientError("Server response timed out")
-        except NetworkClientError:
-            self.close()
-            raise
+        input_buffer = ctypes.create_string_buffer(encoded)
+        for attempt in range(2):
+            reused = self._connection is not None
+            try:
+                handle = self._ensure_connection()
+                rc = _transport().qh_send(handle, input_buffer, len(encoded))
+                if rc:
+                    raise NetworkClientError(f"C transport send failed (code {rc})")
+                deadline = monotonic() + self.timeout
+                while monotonic() < deadline:
+                    response = self.receive(max(1, int((deadline - monotonic()) * 1000)))
+                    if response is None:
+                        continue
+                    if self.is_event(response):
+                        if self.on_event is not None:
+                            self.on_event(response)
+                        continue
+                    if response.get("request_id") != identifier:
+                        raise NetworkClientError("Server response request_id does not match")
+                    return response
+                raise NetworkClientError("Server response timed out")
+            except NetworkClientError as error:
+                self.close()
+                message = str(error)
+                is_transport_error = (
+                    "send failed" in message or "receive failed" in message
+                )
+                # Transparently reconnect once if a previously idle persistent
+                # socket was closed by the server, without replaying non-idempotent
+                # writes when the server outcome is uncertain.
+                can_retry = (
+                    attempt == 0
+                    and reused
+                    and is_transport_error
+                    and ("send failed" in message or message_type in self._IDEMPOTENT_TYPES)
+                )
+                if not can_retry:
+                    raise
+        raise NetworkClientError("Server response timed out")
 
     @staticmethod
     def is_event(message):

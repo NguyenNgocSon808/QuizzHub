@@ -5,6 +5,7 @@ import hashlib
 import re
 import secrets
 import sqlite3
+import time
 
 from .common import fail, hash_password, verify_password
 
@@ -31,11 +32,16 @@ class AuthMixin:
         return {"user": {"id": row.lastrowid, "username": username, "role": role}}
 
     def login(self, p: dict, peer_ip: str) -> dict:
-        del peer_ip
         username = p.get("username")
         password = p.get("password")
         if not isinstance(username, str) or not username or not isinstance(password, str) or not password:
             fail("BAD_REQUEST", "username and password are required")
+        now = time.monotonic()
+        for key, limit in (("ip:" + peer_ip, 20), ("user:" + username, 5)):
+            count, start = self.failures.get(key, (0, now))
+            if now - start < 60 and count >= limit:
+                self.log(None, "LOGIN_RATE_LIMITED", "user", username)
+                fail("UNAUTHORIZED", "Too many failed login attempts. Try again later")
         row = self.one(
             "SELECT id,username,password_hash,role,"
             "COALESCE(NULLIF(display_name,''),username) AS display_name "
@@ -43,8 +49,12 @@ class AuthMixin:
             (username,),
         )
         if not row or not verify_password(password, row["password_hash"]):
-            self.log(row["id"] if row else None, "LOGIN_FAILED", "user")
+            for key in ("ip:" + peer_ip, "user:" + username):
+                count, start = self.failures.get(key, (0, now))
+                self.failures[key] = (count + 1, start) if now - start < 60 else (1, now)
+            self.log(row["id"] if row else None, "LOGIN_FAILED", "user", username)
             fail("UNAUTHORIZED", "Invalid username or password")
+        self.failures.pop("user:" + username, None)
         token = secrets.token_hex(32)
         hashed = hashlib.sha256(token.encode()).hexdigest()
         self.db.execute(

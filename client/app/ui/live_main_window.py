@@ -1270,6 +1270,7 @@ class LiveMainWindow(QMainWindow):
 
         self.pages = QStackedWidget()
         self.dashboard = LiveDashboardPage(self.service, user)
+        self.dashboard.resume_exam.connect(self._request_exam)
         self.dashboard.logged_out.connect(self._on_logged_out)
         self.rooms = LiveRoomsPage(self.service, user)
         self.practice = LivePracticePage(self.service)
@@ -1419,11 +1420,17 @@ class LiveMainWindow(QMainWindow):
         titles.update({"history": "Lịch sử", "profile": "Hồ sơ", "result": "Kết quả"})
         if key in ("dashboard", "history", "profile", "rooms"):
             page.refresh()
+        if key == "dashboard":
+            self._check_active_exam()
         if isinstance(page, QuestionBankPage):
             page.refresh()
         self.page_title.setText(titles.get(key, "QuizzHub"))
         for nav_key, button in self.nav_buttons.items():
             button.setChecked(nav_key == key)
+
+    def _check_active_exam(self) -> None:
+        if hasattr(self.service, "get_my_active_exam"):
+            self._main_pending[self.service.get_my_active_exam()] = "active_exam"
 
     def _request_exam(self, room_id: int) -> None:
         self._main_pending[self.service.get_exam(room_id)] = "exam"
@@ -1446,6 +1453,7 @@ class LiveMainWindow(QMainWindow):
         if not isinstance(data, dict):
             QMessageBox.warning(self, "Lỗi", "Kết quả không hợp lệ.")
             return
+        self.dashboard.set_active_exam(None)
         self.result.show_submission(data, practice=practice)
         self.show_page("result")
 
@@ -1486,7 +1494,21 @@ class LiveMainWindow(QMainWindow):
             return
         try:
             data = _wire_data(response)
-            if action == "exam":
+            if action == "active_exam":
+                active_exam = data.get("active_exam")
+                self.dashboard.set_active_exam(
+                    active_exam if isinstance(active_exam, dict) else None
+                )
+                if (
+                    isinstance(active_exam, dict)
+                    and self.pages.currentWidget() is self.dashboard
+                ):
+                    show_toast(
+                        self,
+                        "Phát hiện bài thi đang dở — bấm Tiếp tục làm bài để khôi phục.",
+                        "info",
+                    )
+            elif action == "exam":
                 self.exam.load_exam(data, practice=False)
                 self.show_page("exam")
             elif action == "results":
@@ -1507,7 +1529,8 @@ class LiveMainWindow(QMainWindow):
             QMessageBox.warning(self, "Dữ liệu không hợp lệ", str(error))
 
     def _on_main_failure(self, request_id: str, message: str) -> None:
-        if self._main_pending.pop(request_id, None) is not None:
+        action = self._main_pending.pop(request_id, None)
+        if action is not None and action != "active_exam":
             QMessageBox.warning(self, "Yêu cầu thất bại", message)
 
     def _on_event(self, event):
