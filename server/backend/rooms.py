@@ -129,6 +129,7 @@ class RoomMixin:
                 "SELECT COUNT(*) FROM room_participants WHERE room_id=?",
                 (room_id,),
             )[0]
+            self.queue_room_event("EVENT_PARTICIPANT_JOINED", room_id, {"user_id": user["id"], "participant_count": count})
             self.log(user["id"], "ROOM_JOINED", "exam_room", room_id)
 
         return {
@@ -229,6 +230,8 @@ class RoomMixin:
                 "UPDATE room_participants SET state='IN_PROGRESS' WHERE room_id=? AND state='JOINED'",
                 (room_id,),
             ).rowcount
+            ended_at = self.one("SELECT ended_at FROM exam_rooms WHERE id=?", (room_id,))[0]
+            self.queue_room_event("EVENT_ROOM_STARTED", room_id, {"ended_at": ended_at})
             self.log(user["id"], "ROOM_STARTED", "exam_room", room_id)
 
         return {
@@ -342,6 +345,8 @@ class RoomMixin:
             ),
         )
 
+        if auto:
+            self.queue_room_event("EVENT_EXAM_AUTO_SUBMITTED", room_id, recipients=[user_id])
         self.log(user_id, "EXAM_AUTO_SUBMITTED" if auto else "EXAM_SUBMITTED", "exam_room", room_id)
 
     def submit_exam(self, user, p, token):
@@ -386,6 +391,7 @@ class RoomMixin:
             (room_id,),
         )
 
+        self.queue_room_event("EVENT_ROOM_ENDED", room_id)
         self.log(actor, "ROOM_ENDED", "exam_room", room_id)
 
     def end_room(self, user, p, token):

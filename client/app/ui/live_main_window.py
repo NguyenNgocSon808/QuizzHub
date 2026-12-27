@@ -1138,6 +1138,7 @@ class LiveLobbyDialog(QDialog):
         root.addLayout(actions)
         self.service.request_succeeded.connect(self._on_success)
         self.service.request_failed.connect(self._on_failure)
+        self.service.event_received.connect(self._on_event)
         self.load_data(data)
 
     def _on_start_room_clicked(self) -> None:
@@ -1194,6 +1195,14 @@ class LiveLobbyDialog(QDialog):
                 'Phòng thi đã bắt đầu! Bấm "Vào làm bài ngay" để mở đề thi.'
             )
 
+    def _on_event(self, event):
+        if not self.isVisible() or not isinstance(event, dict):
+            return
+        data = event.get("data")
+        if (isinstance(data, dict) and data.get("room_id") == self.room_id
+                and event.get("type") in ("EVENT_PARTICIPANT_JOINED", "EVENT_ROOM_STARTED", "EVENT_ROOM_ENDED")):
+            self.refresh()
+
     def refresh(self) -> None:
         if self.room_id <= 0:
             return
@@ -1226,6 +1235,7 @@ class LiveMainWindow(QMainWindow):
         self._main_pending: dict[str, str] = {}
         self.service.request_succeeded.connect(self._on_main_success)
         self.service.request_failed.connect(self._on_main_failure)
+        self.service.event_received.connect(self._on_event)
         self.setWindowTitle(APP_TITLE)
         self.setMinimumSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
         self.resize(1240, 820)
@@ -1499,6 +1509,33 @@ class LiveMainWindow(QMainWindow):
     def _on_main_failure(self, request_id: str, message: str) -> None:
         if self._main_pending.pop(request_id, None) is not None:
             QMessageBox.warning(self, "Yêu cầu thất bại", message)
+
+    def _on_event(self, event):
+        if self.user is None or not isinstance(event, dict):
+            return
+        data = event.get("data")
+        if not isinstance(data, dict) or type(data.get("room_id")) is not int:
+            return
+        kind = event.get("type")
+        messages = {
+            "EVENT_PARTICIPANT_JOINED": "Có thí sinh mới tham gia phòng.",
+            "EVENT_ROOM_STARTED": "Phòng thi đã bắt đầu.",
+            "EVENT_ROOM_ENDED": "Phòng thi đã kết thúc.",
+            "EVENT_EXAM_AUTO_SUBMITTED": "Bài thi đã được tự động nộp.",
+        }
+        if kind not in messages:
+            return
+        show_toast(self, messages[kind])
+        if self.pages.currentWidget() is self.rooms:
+            self.rooms.refresh()
+        if (kind in ("EVENT_EXAM_AUTO_SUBMITTED", "EVENT_ROOM_ENDED")
+                and self.pages.currentWidget() is self.exam
+                and self.exam.mode == "room" and self.exam.room_id == data["room_id"]
+                and not self.exam._finished):
+            self.exam._expired = True
+            self.exam.timer.stop()
+            self.exam._update_controls()
+            self.exam._send_submission()
 
     def _on_logged_out(self) -> None:
         self.exam.stop()

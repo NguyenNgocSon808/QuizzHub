@@ -142,3 +142,28 @@ def test_network_client_ping_against_live_gateway() -> None:
                 server.stderr.close()
             if os.name == "nt":
                 time.sleep(0.2)
+
+
+def test_event_during_request_is_dispatched_before_response():
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    def serve():
+        peer, _ = listener.accept()
+        with peer:
+            request = _read_line(peer)
+            event = {"type": "EVENT_ROOM_STARTED", "data": {"room_id": 1}}
+            response = {"type": "OK", "request_id": request["request_id"], "data": {"message": "pong"}}
+            peer.sendall((json.dumps(event) + "\n" + json.dumps(response) + "\n").encode())
+        listener.close()
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    client = NetworkClient("127.0.0.1", listener.getsockname()[1], timeout=2)
+    events = []
+    client.on_event = events.append
+    try:
+        assert client.ping(request_id="ping")["data"]["message"] == "pong"
+        assert events == [{"type": "EVENT_ROOM_STARTED", "data": {"room_id": 1}}]
+    finally:
+        client.close()
+        thread.join(timeout=2)

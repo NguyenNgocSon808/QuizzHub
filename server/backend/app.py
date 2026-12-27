@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from .auth import AuthMixin
 from .questions import QuestionMixin
 from .common import ApiError, fail
-from .activity_log import write_log
+from .activity_log import log_system_error, write_log
 from .rooms import RoomMixin
 from .practice import PracticeMixin
 from .history import HistoryMixin
@@ -48,10 +48,12 @@ TYPES = {
 
 
 class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin, HistoryMixin):
-    def __init__(self, db: sqlite3.Connection):
+    def __init__(self, db: sqlite3.Connection, event_sink=None):
         self.db = db
         self._transaction_logs = None
         self._denied = []
+        self.event_sink = event_sink
+        self._pending_events = None
 
     def one(self, sql: str, args=()):
         return self.db.execute(sql, args).fetchone()
@@ -135,6 +137,7 @@ class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin, HistoryMix
     def transaction(self):
         self.db.execute("BEGIN IMMEDIATE")
         self._transaction_logs = []
+        self._pending_events = []
         try:
             yield
             self.db.execute("COMMIT")
@@ -148,9 +151,30 @@ class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin, HistoryMix
         else:
             for record in self._transaction_logs:
                 write_log(record)
+            if self.event_sink is not None:
+                for event in self._pending_events:
+                    try:
+                        self.event_sink(event)
+                    except Exception as error:
+                        log_system_error("event_delivery", error)
         finally:
             self._transaction_logs = None
             self._denied.clear()
+            self._pending_events = None
+
+    def queue_room_event(self, kind, room_id, data=None, recipients=None):
+        if self._pending_events is None:
+            raise RuntimeError("Room events must be queued within a transaction")
+        if recipients is None:
+            recipients = [row[0] for row in self.db.execute(
+                "SELECT owner_id FROM exam_rooms WHERE id=? UNION "
+                "SELECT user_id FROM room_participants WHERE room_id=?",
+                (room_id, room_id),
+            )]
+        self._pending_events.append({
+            "recipients": recipients,
+            "event": {"type": kind, "data": {"room_id": room_id, **(data or {})}},
+        })
 
     def user(self, token: object) -> dict:
         if not isinstance(token, str) or not token:
