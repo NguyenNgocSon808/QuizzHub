@@ -1,5 +1,8 @@
 """Application-wide QSS tokens and status colors for QuizzHub."""
 
+from pathlib import Path
+
+
 APP_QSS = """
 * { font-family: Inter, 'Segoe UI', Arial; color: #0F172A; font-size: 14px; }
 QMainWindow, QWidget#root, QScrollArea, QWidget#workspace { background: #F8FAFC; }
@@ -40,10 +43,22 @@ QComboBox QAbstractItemView {
     background: #FFFFFF; color: #0F172A; border: 1px solid #CBD5E1;
     selection-background-color: #DBEAFE; selection-color: #1E3A8A;
 }
-QSpinBox::up-button, QSpinBox::down-button {
-    background: #F1F5F9; border: none; width: 22px;
+QSpinBox { padding-right: 36px; }
+QSpinBox::up-button {
+    subcontrol-origin: border; subcontrol-position: top right;
+    background: #EFF6FF; width: 28px; border: none;
+    border-left: 1px solid #CBD5E1; border-bottom: 1px solid #CBD5E1; border-top-right-radius: 7px;
 }
+QSpinBox::down-button {
+    subcontrol-origin: border; subcontrol-position: bottom right;
+    background: #EFF6FF; width: 28px; border: none;
+    border-left: 1px solid #CBD5E1; border-bottom-right-radius: 7px;
+}
+QSpinBox::up-arrow { image: url("__ICONS__/plus.svg"); width: 12px; height: 12px; }
+QSpinBox::down-arrow { image: url("__ICONS__/minus.svg"); width: 12px; height: 12px; }
 QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: #DBEAFE; }
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed { background: #BFDBFE; }
+QSpinBox::up-button:disabled, QSpinBox::down-button:disabled { background: #F1F5F9; }
 
 QPushButton { background: #2563EB; color: #FFFFFF; border: none; border-radius: 8px; padding: 9px 14px; font-weight: 600; min-height: 18px; }
 QPushButton:hover { background: #1D4ED8; }
@@ -85,7 +100,7 @@ QMenu { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padd
 QMenu::item { padding: 7px 22px 7px 10px; border-radius: 5px; }
 QMenu::item:selected { background: #EFF6FF; color: #1D4ED8; }
 QMessageBox { background: #FFFFFF; }
-"""
+""".replace("__ICONS__", (Path(__file__).resolve().parent / "icons").as_posix())
 
 STATUS_STYLES = {
     "WAITING": ("Chờ", "#FEF3C7", "#B45309"),
