@@ -47,6 +47,9 @@ from .widgets import (
     show_toast,
 )
 from .question_bank import QuestionBankPage
+from .history_page import LiveHistoryPage
+from .profile_page import LiveProfilePage
+from .result_page import LiveResultPage
 
 
 DEFAULT_TOPICS = [topic for topic in TOPICS if topic != "Tất cả"]
@@ -1261,16 +1264,26 @@ class LiveMainWindow(QMainWindow):
         self.rooms = LiveRoomsPage(self.service, user)
         self.practice = LivePracticePage(self.service)
         self.exam = LiveExamPage(self.service)
+        self.result = LiveResultPage()
+        self.history = LiveHistoryPage(self.service)
+        self.profile = LiveProfilePage(self.service, user)
+        self.profile.profile_updated.connect(self._on_profile_updated)
+        self.result.rooms_requested.connect(lambda: self.show_page("rooms"))
+        self.result.practice_requested.connect(lambda: self.show_page("practice"))
+        self.result.leaderboard_page_requested.connect(self._request_leaderboard)
         self.page_map: dict[str, QWidget] = {
             "dashboard": self.dashboard,
             "rooms": self.rooms,
             "practice": self.practice,
             "exam": self.exam,
+            "result": self.result,
+            "history": self.history,
+            "profile": self.profile,
         }
         self.rooms.exam_requested.connect(self._request_exam)
         self.rooms.lobby_requested.connect(self._request_lobby)
-        self.rooms.results_requested.connect(self._results_unavailable)
-        self.rooms.leaderboard_requested.connect(self._results_unavailable)
+        self.rooms.results_requested.connect(self._request_results)
+        self.rooms.leaderboard_requested.connect(self._request_leaderboard)
         self.practice.exam_ready.connect(self._open_practice_exam)
         self.exam.submitted.connect(self._show_submission)
         self.exam.back_requested.connect(
@@ -1313,6 +1326,7 @@ class LiveMainWindow(QMainWindow):
             ("rooms", "▣  Phòng thi"),
             ("practice", "✦  Luyện tập"),
         ]
+        nav_items.extend([("history", "Lịch sử"), ("profile", "Hồ sơ")])
         if user.role == "ADMIN":
             nav_items.append(("questions", "Ngân hàng câu hỏi"))
         for key, text in nav_items:
@@ -1392,8 +1406,9 @@ class LiveMainWindow(QMainWindow):
             "practice": "Luyện tập",
             "exam": "Làm bài",
         }
-        if key == "rooms":
-            self.rooms.refresh()
+        titles.update({"history": "Lịch sử", "profile": "Hồ sơ", "result": "Kết quả"})
+        if key in ("dashboard", "history", "profile", "rooms"):
+            page.refresh()
         if isinstance(page, QuestionBankPage):
             page.refresh()
         self.page_title.setText(titles.get(key, "QuizzHub"))
@@ -1421,18 +1436,39 @@ class LiveMainWindow(QMainWindow):
         if not isinstance(data, dict):
             QMessageBox.warning(self, "Lỗi", "Kết quả không hợp lệ.")
             return
-        QMessageBox.information(
-            self,
-            "Kết quả",
-            f"Điểm: {data.get('score', 0)}/10\n"
-            f"Số câu đúng: {data.get('correct_count', 0)}/{data.get('total', 0)}",
-        )
-        self.show_page("practice" if practice else "rooms")
+        self.result.show_submission(data, practice=practice)
+        self.show_page("result")
 
-    def _results_unavailable(self, _room_id: int) -> None:
-        QMessageBox.information(
-            self, "Kết quả", "Trang kết quả phòng sẽ được kết nối ở bước tiếp theo."
-        )
+    def _request_results(self, room_id: int) -> None:
+        self._clear_result_requests()
+        self._main_pending[self.service.get_room_results(room_id)] = "results"
+
+    def _request_leaderboard(self, room_id: int, offset: int = 0) -> None:
+        self._clear_result_requests()
+        self._main_pending[self.service.get_leaderboard(room_id, offset=offset)] = "leaderboard"
+
+    def _clear_result_requests(self):
+        self._main_pending = {
+            key: action for key, action in self._main_pending.items()
+            if action not in ("results", "leaderboard")
+        }
+
+    def _on_profile_updated(self, raw_user: object) -> None:
+        if not isinstance(raw_user, dict) or self.user is None:
+            return
+        name = raw_user.get("display_name")
+        if not isinstance(name, str):
+            return
+        self.user = LiveUser(self.user.id, self.user.username, self.user.role,
+                             self.user.created_at, name)
+        identity = f"{self.user.label}\n@{self.user.username} - {self.user.role}"
+        self.identity.setText(identity)
+        self.topbar_identity.setText(identity)
+        self.topbar_avatar.set_name(self.user.label)
+        self.dashboard.user = self.user
+        self.rooms.user = self.user
+        self.profile.user = self.user
+        self.dashboard.set_display_name(self.user.label)
 
     def _on_main_success(self, request_id: str, response: object) -> None:
         action = self._main_pending.pop(request_id, None)
@@ -1443,6 +1479,12 @@ class LiveMainWindow(QMainWindow):
             if action == "exam":
                 self.exam.load_exam(data, practice=False)
                 self.show_page("exam")
+            elif action == "results":
+                self.result.show_room_results(data)
+                self.show_page("result")
+            elif action == "leaderboard":
+                self.result.show_leaderboard(data)
+                self.show_page("result")
             elif action == "lobby":
                 dialog = LiveLobbyDialog(
                     self.service, data, self, user_id=self.user.id
