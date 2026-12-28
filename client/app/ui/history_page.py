@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QHBoxLayout, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from ..services.tcp_api_service import TcpApiService
 from ..user_messages import value_label
@@ -65,7 +65,11 @@ class LiveHistoryPage(QWidget):
         self.table.setHorizontalHeaderLabels(["Loại", "Tên", "Chủ đề", "Độ khó", "Đúng/Tổng", "Điểm", "Hoàn thành"])
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        table_header = self.table.horizontalHeader()
+        table_header.setStretchLastSection(False)
+        table_header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        table_header.setSectionResizeMode(1, QHeaderView.Stretch)
+        table_header.setSectionResizeMode(2, QHeaderView.Stretch)
         root.addWidget(self.table, 1)
         pager = QHBoxLayout()
         self.prev_page = SecondaryButton("← Trang trước")
@@ -138,8 +142,9 @@ class LiveHistoryPage(QWidget):
                 f"{_safe_float(attempt.get('score')):.2f}", str(attempt.get("completed_at", "")),
             ]
             for column, text in enumerate(cells):
-                self.table.setItem(row, column, QTableWidgetItem(text))
-        self.table.resizeColumnsToContents()
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                self.table.setItem(row, column, item)
         self.prev_page.setEnabled(not self._pending and self._offset > 0)
         self.next_page.setEnabled(not self._pending and self._has_more)
 
