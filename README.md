@@ -107,8 +107,8 @@ Client PySide6 cần môi trường hỗ trợ cửa sổ đồ họa, ví dụ 
 ### Dữ liệu và kết nối
 
 - Server mặc định lắng nghe cổng `5050`. Client trên cùng máy kết nối tại `127.0.0.1:5050`.
-- SQLite mặc định lưu dữ liệu trong `server/data/exam.db`. Script `seed_db.py` thêm 30 câu hỏi mẫu và bảo toàn dữ liệu hiện có.
-- Đăng ký tài khoản với vai trò ADMIN, HOST hoặc STUDENT trên màn hình đăng ký. Để thử nhiều người thi cùng lúc, mở thêm terminal và chạy client cho mỗi người.
+- SQLite mặc định lưu dữ liệu trong `server/data/exam.db`. Script `seed_db.py` thêm 30 câu hỏi mẫu, khởi tạo tài khoản quản trị mặc định (`admin` / `Admin123456`, tùy chỉnh bằng `--admin-username` / `--admin-password`) và bảo toàn dữ liệu hiện có.
+- Màn hình đăng ký chỉ cho phép tạo tài khoản vai trò `STUDENT` (Thí sinh) hoặc `HOST` (Chủ phòng); không cho phép tự đăng ký `ADMIN`. Để thử nhiều người thi cùng lúc, mở thêm terminal và chạy client cho mỗi người.
 - Nếu client chạy trên máy khác trong cùng mạng LAN, nhập địa chỉ IP của máy chạy server và cổng `5050` trên màn hình kết nối.
 
 Nếu muốn đổi cổng server, chạy `mingw32-make run PORT=5051` (Windows) hoặc `make run PORT=5051` (Ubuntu), rồi đặt cổng tương ứng trong client. Cũng có thể cấu hình endpoint bằng biến môi trường trước khi mở client.

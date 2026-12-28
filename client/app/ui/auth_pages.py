@@ -227,7 +227,6 @@ class LiveAuthPage(QWidget):
         self.register_role = QComboBox()
         self.register_role.addItem("Thí sinh", "STUDENT")
         self.register_role.addItem("Chủ phòng", "HOST")
-        self.register_role.addItem("Quản trị viên", "ADMIN")
         form.addRow("Tên đăng nhập", self.register_username)
         form.addRow("Mật khẩu", self.register_password)
         form.addRow("Xác nhận", self.register_confirm)

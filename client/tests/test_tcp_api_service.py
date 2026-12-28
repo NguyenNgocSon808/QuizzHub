@@ -208,6 +208,18 @@ def test_live_auth_and_main_window_end_to_end_with_live_c_gateway() -> None:
             else:
                 raise AssertionError("Server did not start in time")
 
+            import contextlib
+            import sqlite3
+            sys.path.insert(0, str(server_dir))
+            from backend.common import hash_password
+
+            with contextlib.closing(sqlite3.connect(db_path)) as db:
+                db.execute(
+                    "INSERT INTO users(username, password_hash, role) VALUES (?, ?, 'ADMIN')",
+                    ("gui_admin", hash_password("AdminPass123")),
+                )
+                db.commit()
+
             script = f"""
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
@@ -262,13 +274,9 @@ window.dashboard._logout()
 wait_until(lambda: window.user is None and window.root.currentWidget() is window.auth)
 assert not service.authenticated
 
-# 5. Register an administrator and open the bank through the sidebar.
-window.auth.register_username.setText("gui_admin")
-window.auth.register_password.setText("AdminPass123")
-window.auth.register_confirm.setText("AdminPass123")
-window.auth.register_role.setCurrentIndex(window.auth.register_role.findData("ADMIN"))
-window.auth._register()
-wait_until(lambda: "#16A34A" in window.auth.login_notice.styleSheet())
+# 5. ADMIN cannot be self-registered in UI; log in with a server-provisioned ADMIN.
+assert window.auth.register_role.findData("ADMIN") == -1
+window.auth.login_username.setText("gui_admin")
 window.auth.login_password.setText("AdminPass123")
 window.auth._login()
 wait_until(lambda: window.user is not None and window.user.role == "ADMIN")

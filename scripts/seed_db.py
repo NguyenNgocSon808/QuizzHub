@@ -10,9 +10,12 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY_ROOT / "server"))
 from backend.app import Application
+from backend.common import hash_password
 from backend.database import init_db
 
 DEFAULT_DATABASE = REPOSITORY_ROOT / "server" / "data" / "exam.db"
+DEFAULT_ADMIN_USERNAME = "admin"
+DEFAULT_ADMIN_PASSWORD = "Admin123456"
 SEED_PATH = REPOSITORY_ROOT / "server" / "seed" / "questions.json"
 REQUIRED_DIFFICULTIES = {"easy", "medium", "hard"}
 
@@ -69,13 +72,52 @@ def import_questions(database_path, questions):
         return inserted
 
 
+def ensure_admin_account(database_path: Path, username: str, password: str) -> bool:
+    clean_username = username.strip()
+    if not clean_username or len(password.encode("utf-8")) < 8:
+        raise ValueError("Admin username must be non-empty and password must be at least 8 bytes.")
+    with closing(init_db(database_path)) as db:
+        existing_admin = db.execute(
+            "SELECT username FROM users WHERE role='ADMIN' LIMIT 1"
+        ).fetchone()
+        if existing_admin is not None:
+            return False
+        existing_user = db.execute(
+            "SELECT id FROM users WHERE username=?",
+            (clean_username,),
+        ).fetchone()
+        if existing_user is not None:
+            return False
+        db.execute(
+            "INSERT INTO users(username, password_hash, role, display_name) VALUES(?, ?, 'ADMIN', ?)",
+            (clean_username, hash_password(password), "Quản trị viên"),
+        )
+        return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=Path(os.environ.get("QUIZZHUB_DB_PATH") or DEFAULT_DATABASE))
+    parser.add_argument(
+        "--admin-username",
+        default=os.environ.get("QUIZZHUB_ADMIN_USER") or DEFAULT_ADMIN_USERNAME,
+    )
+    parser.add_argument(
+        "--admin-password",
+        default=os.environ.get("QUIZZHUB_ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD,
+    )
+    parser.add_argument("--skip-admin", action="store_true")
     args = parser.parse_args()
+    db_path = args.db.resolve()
     questions = load_and_validate_questions()
-    count = import_questions(args.db.resolve(), questions)
+    count = import_questions(db_path, questions)
     print(f"Added {count} questions; skipped {len(questions) - count} existing questions.")
+    if not args.skip_admin:
+        created = ensure_admin_account(db_path, args.admin_username, args.admin_password)
+        if created:
+            print(f"Created default ADMIN account: {args.admin_username}")
+        else:
+            print("ADMIN account already exists; skipped.")
 
 
 if __name__ == "__main__":

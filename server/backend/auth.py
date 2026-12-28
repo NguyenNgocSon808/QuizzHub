@@ -19,7 +19,7 @@ class AuthMixin:
             fail("BAD_REQUEST", "Username must be 3-32 characters (letters, digits, _, -, .)")
         if not isinstance(password, str) or not 8 <= len(password.encode()) <= 128:
             fail("BAD_REQUEST", "Password must be at least 8 characters")
-        if role not in ("STUDENT", "HOST", "ADMIN"):
+        if role not in ("STUDENT", "HOST"):
             fail("BAD_REQUEST", "Invalid role")
         try:
             row = self.db.execute(

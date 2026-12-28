@@ -159,6 +159,14 @@ class AuthCoreTests(unittest.TestCase):
         self.assertEqual(bad_role["type"], "ERROR")
         self.assertEqual(bad_role["error"]["code"], "BAD_REQUEST")  # type: ignore[index]
 
+        admin_self_reg = self.send_request(
+            "REGISTER",
+            {"username": "self_admin", "password": "StrongPassword123", "role": "ADMIN"},
+            request_id="reg-admin-blocked",
+        )
+        self.assertEqual(admin_self_reg["type"], "ERROR")
+        self.assertEqual(admin_self_reg["error"]["code"], "BAD_REQUEST")  # type: ignore[index]
+
     def test_03_login_pbkdf2_token_hash_and_wrong_password(self) -> None:
         reg = self.send_request(
             "REGISTER",
