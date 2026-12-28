@@ -6,6 +6,7 @@ import os
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -13,6 +14,10 @@ from pathlib import Path
 
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
+if str(SERVER_DIR) not in sys.path:
+    sys.path.insert(0, str(SERVER_DIR))
+
+from backend.common import hash_password
 SERVER_BINARY = SERVER_DIR / "build" / "quizzhub-server"
 if os.name == "nt":
     SERVER_BINARY = SERVER_BINARY.with_suffix(".exe")
@@ -138,7 +143,14 @@ class PhaseOneQuestionBankTests(unittest.TestCase):
             {"username": "question_admin", "password": "QuestionAdmin123", "role": "ADMIN"},
             request_id="register-admin",
         )
-        self.assertEqual(admin_registered["type"], "OK")
+        self.assertEqual(admin_registered["type"], "ERROR")
+        self.assertEqual(admin_registered["error"]["code"], "BAD_REQUEST")  # type: ignore[index]
+        with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+            db.execute(
+                "INSERT INTO users(username, password_hash, role) VALUES (?, ?, 'ADMIN')",
+                ("question_admin", hash_password("QuestionAdmin123")),
+            )
+            db.commit()
         student_registered = self.send_request(
             "REGISTER",
             {"username": "question_student", "password": "QuestionStudent123", "role": "STUDENT"},

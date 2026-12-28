@@ -6,6 +6,7 @@ import os
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -13,6 +14,10 @@ from pathlib import Path
 
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
+if str(SERVER_DIR) not in sys.path:
+    sys.path.insert(0, str(SERVER_DIR))
+
+from backend.common import hash_password
 SERVER_BINARY = SERVER_DIR / "build" / "quizzhub-server"
 if os.name == "nt":
     SERVER_BINARY = SERVER_BINARY.with_suffix(".exe")
@@ -136,12 +141,20 @@ class AccessControlTests(unittest.TestCase):
         type(self).user_seq += 1
         username = f"acl_{role.lower()}_{self.user_seq}"
         password = "StrongPassword123"
-        reg = self.send_request(
-            "REGISTER",
-            {"username": username, "password": password, "role": role},
-            request_id=f"reg-{username}",
-        )
-        self.assertEqual(reg["type"], "OK")
+        if role == "ADMIN":
+            with contextlib.closing(sqlite3.connect(self.db_path)) as db:
+                db.execute(
+                    "INSERT INTO users(username, password_hash, role) VALUES (?, ?, 'ADMIN')",
+                    (username, hash_password(password)),
+                )
+                db.commit()
+        else:
+            reg = self.send_request(
+                "REGISTER",
+                {"username": username, "password": password, "role": role},
+                request_id=f"reg-{username}",
+            )
+            self.assertEqual(reg["type"], "OK")
         login = self.send_request(
             "LOGIN",
             {"username": username, "password": password},

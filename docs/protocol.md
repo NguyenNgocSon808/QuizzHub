@@ -87,7 +87,7 @@ Response:
 
 - `username`: chuỗi 3–32 ký tự (`[A-Za-z0-9_.-]`), duy nhất (`UNIQUE`).
 - `password`: chuỗi độ dài 8–128 byte UTF-8.
-- `role`: `"STUDENT"` (mặc định), `"HOST"` hoặc `"ADMIN"`.
+- `role`: `"STUDENT"` (mặc định) hoặc `"HOST"`. Không cho phép tự đăng ký `"ADMIN"` qua `REGISTER` (server trả `BAD_REQUEST`); tài khoản `ADMIN` được khởi tạo từ phía máy chủ.
 
 Request:
 
