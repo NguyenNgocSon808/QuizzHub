@@ -304,17 +304,22 @@ class AccessControlTests(unittest.TestCase):
             self.assertEqual(exam_waiting_denied["type"], "ERROR")
             self.assertEqual(exam_waiting_denied["error"]["code"], "FORBIDDEN")  # type: ignore[index]
 
-        # Owner and participant can access lobby
+        # Only the room owner can access the lobby, even after a student joins.
         owner_lobby = self.send_request("GET_ROOM_LOBBY", {"room_id": room_id}, token=owner_token)
         self.assertEqual(owner_lobby["type"], "OK")
         self.assertTrue(owner_lobby["data"]["is_owner"])  # type: ignore[index]
 
         part_lobby = self.send_request("GET_ROOM_LOBBY", {"room_id": room_id}, token=participant_token)
-        self.assertEqual(part_lobby["type"], "OK")
-        self.assertFalse(part_lobby["data"]["is_owner"])  # type: ignore[index]
+        self.assertEqual(part_lobby["type"], "ERROR")
+        self.assertEqual(part_lobby["error"]["code"], "FORBIDDEN")  # type: ignore[index]
 
         # Start room
         self.assertEqual(self.send_request("START_ROOM", {"room_id": room_id}, token=owner_token)["type"], "OK")
+
+        self.assertEqual(self.send_request("GET_ROOM_LOBBY", {"room_id": room_id}, token=owner_token)["type"], "OK")
+        running_lobby = self.send_request("GET_ROOM_LOBBY", {"room_id": room_id}, token=participant_token)
+        self.assertEqual(running_lobby["type"], "ERROR")
+        self.assertEqual(running_lobby["error"]["code"], "FORBIDDEN")  # type: ignore[index]
 
         # Participant loads exam (and must never receive correct_option fields)
         exam_res = self.send_request("GET_EXAM", {"room_id": room_id}, token=participant_token)
