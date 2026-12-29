@@ -30,6 +30,9 @@ def actions(user, state, status="WAITING", include_state=True):
     return labels
 
 assert "Sảnh chờ" in actions(LiveUser(1, "owner", "HOST"), None)
+assert "Tham gia" not in actions(LiveUser(1, "owner", "HOST"), None)
+assert "Tham gia" not in actions(LiveUser(1, "owner", "HOST"), None, include_state=False)
+assert "Bắt đầu" in actions(LiveUser(1, "owner", "HOST"), None)
 assert "Sảnh chờ" in actions(LiveUser(1, "owner", "HOST"), None, "RUNNING")
 assert "Sảnh chờ" not in actions(LiveUser(2, "student", "STUDENT"), "JOINED")
 assert "Sảnh chờ" not in actions(LiveUser(2, "student", "STUDENT"), None, include_state=False)

@@ -117,6 +117,9 @@ class RoomMixin:
             if room["status"] != "WAITING":
                 fail("CONFLICT", "Room is not waiting")
 
+            if room["owner_id"] == user["id"]:
+                fail("FORBIDDEN", "Room owners cannot join their own room")
+
             if self.participant(room_id, user["id"]):
                 fail("CONFLICT", "Already joined this room")
 
