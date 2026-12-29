@@ -159,7 +159,8 @@ Mọi kiểm tra xác thực và phân quyền được thực thi bắt buộc 
 | Request | Yêu cầu token | Chính sách quyền |
 |---|---|---|
 | `PING`, `REGISTER`, `LOGIN` | Không | Công khai |
-| `LOGOUT`, `LIST_ROOMS`, `JOIN_ROOM`, `GET_MY_ACTIVE_EXAM` | Bắt buộc | Mọi tài khoản đã đăng nhập hợp lệ (chỉ đọc dữ liệu của chính phiên đó) |
+| `LOGOUT`, `LIST_ROOMS`, `GET_MY_ACTIVE_EXAM` | Bắt buộc | Mọi tài khoản đã đăng nhập hợp lệ |
+| `JOIN_ROOM` | Bắt buộc | Tài khoản đã đăng nhập có thể tham gia phòng đang chờ, trừ phòng do chính mình tạo |
 | `LIST_QUESTIONS`, `CREATE_QUESTION`, `UPDATE_QUESTION` | Bắt buộc | Chỉ vai trò `ADMIN` (`STUDENT`/`HOST` nhận `FORBIDDEN`) |
 | `CREATE_ROOM` | Bắt buộc | Chỉ vai trò `HOST` hoặc `ADMIN` (`STUDENT` nhận `FORBIDDEN`) |
 | `GET_ROOM_LOBBY` | Bắt buộc | Chỉ đúng chủ phòng (`owner_id`); mọi tài khoản khác nhận `FORBIDDEN` |

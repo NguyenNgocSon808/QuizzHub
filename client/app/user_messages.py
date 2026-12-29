@@ -46,6 +46,7 @@ _MESSAGES = {
     "Invalid room rule": "Vui lòng kiểm tra chủ đề, độ khó và số câu trong từng nhóm câu hỏi.",
     "Duplicate room rule": "Có nhóm câu hỏi bị trùng chủ đề và độ khó. Vui lòng gộp lại thành một nhóm.",
     "Room is not waiting": "Phòng đã bắt đầu hoặc kết thúc. Vui lòng chọn phòng đang chờ.",
+    "Room owners cannot join their own room": "Bạn không thể tham gia phòng do chính mình tạo.",
     "Already joined this room": "Bạn đã tham gia phòng này. Hãy mở sảnh chờ để tiếp tục.",
     "Room has already started": "Phòng thi đã bắt đầu. Vui lòng tải lại danh sách phòng.",
     "Not enough active questions to start room": "Chưa đủ câu hỏi đang sử dụng để bắt đầu thi. Hãy bổ sung câu hỏi hoặc tạo phòng với số câu ít hơn.",
