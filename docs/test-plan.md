@@ -17,7 +17,7 @@ Xem thêm đặc tả giao thức tại [protocol.md](protocol.md) và lược �
 
 - Đăng ký/đăng nhập/đăng xuất qua SQLite; từ chối token thiếu, sai, đã thu hồi hoặc hết hạn với mã `UNAUTHORIZED`.
 - **Rate limit đăng nhập**: thử 5 lần đăng nhập sai mật khẩu cho cùng một `username`; lần thứ 6 bị chặn (`UNAUTHORIZED`, `"Too many failed login attempts. Try again later"`) ngay cả khi nhập đúng mật khẩu, đồng thời ghi `LOGIN_RATE_LIMITED` vào bảng `activity_logs`. Giới hạn theo IP áp dụng mức 20 lần/60 giây.
-- **Kiểm soát quyền truy cập**: `STUDENT` không thể gọi `START_ROOM` / `END_ROOM` / `CREATE_ROOM` / API ngân hàng câu hỏi (`FORBIDDEN`); chủ phòng chỉ thao tác trên đúng phòng mình sở hữu; thí sinh ngoài phòng bị từ chối `GET_ROOM_LOBBY`, `GET_EXAM`, `GET_ROOM_RESULTS`.
+- **Kiểm soát quyền truy cập**: `STUDENT` không thể gọi `START_ROOM` / `END_ROOM` / `CREATE_ROOM` / API ngân hàng câu hỏi (`FORBIDDEN`); chỉ chủ phòng được gọi `GET_ROOM_LOBBY`; thí sinh ngoài phòng bị từ chối `GET_EXAM`, `GET_ROOM_RESULTS`.
 - Không lộ `password_hash`, token phiên rõ trong DB/log và không lộ `correct_option_id` / `correct_option_snapshot` khi bài thi đang diễn ra.
 
 ### Nhóm C — Reconnect, timeout, heartbeat và ổn định hệ thống

@@ -390,27 +390,12 @@ class LiveRoomsPage(QWidget):
                     joined_btn = SecondaryButton("Đã tham gia")
                     joined_btn.setEnabled(False)
                     action_layout.addWidget(joined_btn)
-                    lobby = PrimaryButton("Sảnh chờ")
-                    lobby.clicked.connect(
-                        lambda _checked=False, rid=room_id: self.lobby_requested.emit(
-                            rid
-                        )
-                    )
-                    action_layout.addWidget(lobby)
                 else:
                     button = PrimaryButton("Tham gia")
                     button.clicked.connect(
                         lambda _checked=False, rid=room_id: self._join(rid)
                     )
                     action_layout.addWidget(button)
-                    if not has_state_key:
-                        lobby = SecondaryButton("Sảnh chờ")
-                        lobby.clicked.connect(
-                            lambda _checked=False, rid=room_id: (
-                                self.lobby_requested.emit(rid)
-                            )
-                        )
-                        action_layout.addWidget(lobby)
             elif status == "RUNNING":
                 if is_owner:
                     button = SecondaryButton("Kết thúc phòng")
@@ -1091,7 +1076,7 @@ class LiveExamPage(QWidget):
 
 
 class LiveLobbyDialog(QDialog):
-    """Refreshable waiting-room view for an owner or an already joined user."""
+    """Refreshable waiting-room view for the room owner."""
 
     enter_exam_requested = Signal(int)
     start_room_requested = Signal(int)
