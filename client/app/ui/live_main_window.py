@@ -373,12 +373,6 @@ class LiveRoomsPage(QWidget):
                         lambda _checked=False, rid=room_id: self._start(rid)
                     )
                     action_layout.addWidget(button)
-                    if not has_state_key or participant_state is None:
-                        join_btn = SecondaryButton("Tham gia")
-                        join_btn.clicked.connect(
-                            lambda _checked=False, rid=room_id: self._join(rid)
-                        )
-                        action_layout.addWidget(join_btn)
                     lobby = SecondaryButton("Sảnh chờ")
                     lobby.clicked.connect(
                         lambda _checked=False, rid=room_id: self.lobby_requested.emit(

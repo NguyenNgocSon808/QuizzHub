@@ -292,6 +292,9 @@ class AccessControlTests(unittest.TestCase):
             token=owner_token,
         )
         room_id = created["data"]["room_id"]  # type: ignore[index]
+        own_join = self.send_request("JOIN_ROOM", {"room_id": room_id}, token=owner_token)
+        self.assertEqual(own_join["type"], "ERROR")
+        self.assertEqual(own_join["error"]["code"], "FORBIDDEN")  # type: ignore[index]
         self.assertEqual(self.send_request("JOIN_ROOM", {"room_id": room_id}, token=participant_token)["type"], "OK")
 
         # While WAITING: outsider gets FORBIDDEN on lobby AND on GET_EXAM (must not leak CONFLICT)
