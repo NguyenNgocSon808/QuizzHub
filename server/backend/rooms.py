@@ -142,7 +142,7 @@ class RoomMixin:
     def get_room_lobby(self, user, p, token):
         room_id = require_int(p, "room_id")
         room = self.room(room_id)
-        owner = self.require_room_member(room, user)
+        self.require_room_owner(room, user)
 
         participants = self.rows(
             "SELECT p.user_id,"
@@ -167,7 +167,7 @@ class RoomMixin:
                     "ended_at",
                 )
             },
-            "is_owner": owner,
+            "is_owner": True,
             "participants": participants,
         }
 

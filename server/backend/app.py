@@ -128,9 +128,15 @@ class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin, HistoryMix
                 (actor, action, entity_type, str(entity_id), json.dumps(detail)),
             )
         except sqlite3.Error as error:
-            write_log({"action": "SYSTEM_ERROR", "detail": {
-                "component": "activity_logs", "error_type": type(error).__name__,
-            }})
+            write_log(
+                {
+                    "action": "SYSTEM_ERROR",
+                    "detail": {
+                        "component": "activity_logs",
+                        "error_type": type(error).__name__,
+                    },
+                }
+            )
         if self._transaction_logs is None:
             write_log(record)
         else:
@@ -268,8 +274,13 @@ class Application(AuthMixin, QuestionMixin, RoomMixin, PracticeMixin, HistoryMix
                 "error": {"code": error.code, "message": str(error)},
             }
         except (sqlite3.Error, ValueError, TypeError) as error:
-            self.log(None, "SYSTEM_ERROR", "backend", "request",
-                     {"error_type": type(error).__name__})
+            self.log(
+                None,
+                "SYSTEM_ERROR",
+                "backend",
+                "request",
+                {"error_type": type(error).__name__},
+            )
             return {
                 "type": "ERROR",
                 "request_id": request_id,
