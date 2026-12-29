@@ -28,15 +28,16 @@ Xem thêm đặc tả giao thức tại [protocol.md](protocol.md) và lược �
 - **Worker không khả dụng**: trỏ `QUIZZHUB_DB_PATH` tới một thư mục (SQLite không thể mở), xác nhận gateway không treo/crash mà trả ngay `INTERNAL_ERROR` cho cả request đầu tiên và các request tiếp theo.
 - **Giao diện khôi phục bài thi**: kiểm thử offscreen PySide6 xác nhận vào trang Tổng quan sẽ gọi `GET_MY_ACTIVE_EXAM`, hiển thị banner màu hổ phách với số câu đã lưu, bấm "Tiếp tục làm bài" gửi `GET_EXAM(room_id)`, và sau khi nộp bài banner tự ẩn.
 
-### Nhóm D — Nhiều client đồng thời và kiểm thử hồi quy toàn hệ thống
+### Nhóm D — Nhiều client đồng thời, tải cực đại và kiểm thử hồi quy toàn hệ thống
 
-- **Kiểm thử đồng thời 15 client**: khởi tạo 15 luồng độc lập cùng kết nối TCP tới gateway, lần lượt thực hiện `LOGIN` → `PING` → `LIST_ROOMS` → `GET_MY_PROFILE` và xác nhận 15/15 luồng hoàn thành `OK`.
+- **Bộ kiểm thử tổng hợp T07 (`scripts/run_t07_test_suite.py`)**: gom 12 kịch bản hệ thống (`SC-01` → `SC-12`) gồm framing TCP, rate limit 5 lần/username + 20 lần/IP, phân quyền & chống tự đăng ký `ADMIN`, khôi phục phiên thi sau ngắt socket, reconnect an toàn không replay lệnh ghi, idle timeout 1 giây, worker lỗi trả `INTERNAL_ERROR`, GUI PySide6 offscreen, **phòng thi 50 thí sinh đồng thời**, **đo tải bậc thang 15 → 50 → 100 → 200 → 350 → 500 client đồng thời** và kiểm tra tự phục hồi sau cực đại. Báo cáo đầy đủ kèm giải thích và log từng bước lưu tại [t07-test-report.md](t07-test-report.md) và [t07-test-execution.log](t07-test-execution.log).
+- **Kiểm thử đồng thời trong `unittest`**: `test_reliability.py` kiểm chứng 15 client song song, rate limit IP (20 lần/60s) và phòng thi 20 thí sinh đồng thời.
 - **Demo nhanh 3 client**: chạy `scripts/run_three_clients.sh` (Linux/WSL) để build server và gửi 3 request `PING` qua `client/ping_client.py`.
 - **Hồi quy nghiệp vụ**: vòng đời phòng thi, push event TCP (`EVENT_PARTICIPANT_JOINED`, `EVENT_ROOM_STARTED`, `EVENT_EXAM_AUTO_SUBMITTED`, `EVENT_ROOM_ENDED`), auto-submit khi hết giờ, chế độ luyện tập, lịch sử & thống kê snapshot, import/export CSV ngân hàng câu hỏi, cập nhật hồ sơ và giao diện PySide6 offscreen.
 
 ## 2. Ranh giới và giới hạn hiện tại
 
-- Mức kiểm thử **15 client đồng thời** là kịch bản kiểm chứng hiện có trong bộ test tự động, **không phải** tuyên bố tải tối đa của hệ thống. Gateway hiện đồng bộ IPC tới 1 Python worker qua `ipc_mutex`, nên nếu cần đánh giá năng lực tải cao hơn cần bổ sung kịch bản đo 5/15/30+ client trên máy đích.
+- Kết quả đo tải thực tế trên cấu hình máy kiểm thử (xem [t07-test-report.md](t07-test-report.md)) cho thấy tầng TCP đa luồng (`pthread`) tiếp nhận ổn định **tới 500 kết nối đồng thời không lỗi (0% error)** và **50 thí sinh thi đồng thời trong cùng 1 phòng thi** chấm điểm chính xác 100%; nút thắt thông lượng nằm ở khóa tuần tự `ipc_mutex` vào 1 Python worker (~30–60 req/s), nên độ trễ bắt đầu vượt timeout mặc định 3.0s của GUI ở khoảng ~100 client đồng thời.
 - Kênh truyền TCP đang ở dạng **plaintext NDJSON** phục vụ đồ án và mạng LAN tin cậy; **chưa** triển khai TLS hay mã hóa tầng vận chuyển ở mức production.
 - Client không tự động replay các thao tác ghi không idempotent khi trạng thái phản hồi từ server không chắc chắn, tránh phát sinh phòng/câu hỏi trùng lặp.
 
@@ -47,6 +48,7 @@ Xem thêm đặc tả giao thức tại [protocol.md](protocol.md) và lược �
 ```bash
 make clean && make && make test
 QT_QPA_PLATFORM=offscreen python3 -m pytest client/tests -v
+python3 scripts/run_t07_test_suite.py
 bash scripts/run_three_clients.sh
 ```
 
@@ -56,6 +58,7 @@ Chạy riêng từng kiểm thử T07:
 python3 -m unittest discover -s server/tests -p 'test_reliability.py' -v
 python3 -m unittest discover -s server/tests -p 'test_gateway_worker_failure.py' -v
 QT_QPA_PLATFORM=offscreen python3 -m pytest client/tests/test_reconnect_and_resume.py -v
+python3 scripts/run_t07_test_suite.py
 ```
 
 ### Windows (MinGW64 + PowerShell)
@@ -64,6 +67,7 @@ QT_QPA_PLATFORM=offscreen python3 -m pytest client/tests/test_reconnect_and_resu
 mingw32-make clean; mingw32-make all; mingw32-make test
 $env:QT_QPA_PLATFORM = "offscreen"
 python -m pytest client/tests -v
+python scripts/run_t07_test_suite.py
 ```
 
 ## 4. Kết quả chạy thực tế và cấu hình môi trường
